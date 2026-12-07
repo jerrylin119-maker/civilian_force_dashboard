@@ -26,6 +26,7 @@ def visible_doc_links(task):
     return doc_links
 import case_pages
 import case_registry
+import portal_ui
 import subsidy_content as sc
 from maintenance_auth import MAINTENANCE_DISABLED_MESSAGE, maintenance_passwords
 
@@ -78,11 +79,18 @@ load_plan_generator()
 # 頁面配置
 # 補捐助專區（?view=subsidy）使用自己的分頁標題與圖示，這樣在瀏覽器歷史、書籤、分頁列
 # 才分得出和主網站（義消業務資訊看板）是不同的網頁。
-_IS_SUBSIDY_VIEW = st.query_params.get("view", "") == "subsidy"
+_PAGE_VIEW = st.query_params.get("view", "")
+_IS_SUBSIDY_VIEW = _PAGE_VIEW == "subsidy"
+_IS_PORTAL_VIEW = _PAGE_VIEW == "portal"
+if _IS_SUBSIDY_VIEW:
+    _PAGE_TITLE, _PAGE_ICON = "民力運用及訓練科 — 補捐助專區", "💰"
+elif _IS_PORTAL_VIEW:
+    _PAGE_TITLE, _PAGE_ICON = "民力科系統入口網站", "🔐"
+else:
+    _PAGE_TITLE, _PAGE_ICON = "民力科系統入口網站", "🚒"
 st.set_page_config(
-    page_title=("民力運用及訓練科 — 補捐助專區" if _IS_SUBSIDY_VIEW
-                else "臺東縣消防局民力運用及訓練科 — 義消業務資訊看板"),
-    page_icon="💰" if _IS_SUBSIDY_VIEW else "🚒",
+    page_title=_PAGE_TITLE,
+    page_icon=_PAGE_ICON,
     layout="wide",
     initial_sidebar_state="expanded"
 )
@@ -2428,6 +2436,11 @@ if st.query_params.get("view", "") == "subsidy":
     render_subsidy_view()
     st.stop()
 
+# 義消統一登入專用頁（?view=portal）。補捐助專區的案件帳號不受影響。
+if st.query_params.get("view", "") == "portal":
+    portal_ui.render_portal_page()
+    st.stop()
+
 # 系統頂部橫幅
 st.markdown("""
 <div class="main-header">
@@ -2446,6 +2459,9 @@ st.markdown("""
 
 # 顯示任何跨頁通知提示
 show_flash_message()
+
+# 義消單位在這裡登入一次，再跳到專長資料庫、評核與訓練系統。跟補捐助案件登入分開。
+portal_ui.render_portal_section()
 
 # 分類圖示對照
 CATEGORY_ICON_MAP = {
@@ -2475,8 +2491,9 @@ def jump_to_task_view(target_category, target_title):
 # 側邊欄設計 (★ 依承辦人即時列出業務並支援點擊直達切換頁面)
 with st.sidebar:
     st.image("https://img.icons8.com/fluency/96/fire-truck.png", width=60)
-    st.title("民力看板控制台")
-    st.caption("🏢 臺東縣消防局 民力運用及訓練科")
+    portal_ui.render_sidebar_intro()
+    st.markdown("---")
+    portal_ui.render_portal_sidebar()
     st.markdown("---")
 
     # 0. ⭐ 三個新系統（固定排在最前面，用不同顏色醒目提醒）

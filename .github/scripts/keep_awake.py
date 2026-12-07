@@ -18,7 +18,7 @@ APP_URL = "https://civilianforcedashboard.streamlit.app/"
 # Streamlit 休眠畫面上常見的喚醒按鈕文字（不同版本用字略有差異，全部嘗試一輪）
 WAKE_BUTTON_TEXTS = ["Yes, get this app back up!", "get this app back up", "Wake up"]
 # 側邊欄標題文字，畫面上出現代表 App 已經完整啟動、不再是休眠中
-READY_TEXT = "民力看板控制台"
+READY_TEXT = "民力科系統入口網站"
 MAX_ATTEMPTS = 3
 RETRY_DELAY_SECONDS = 15
 
