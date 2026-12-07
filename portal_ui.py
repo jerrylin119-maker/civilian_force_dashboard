@@ -88,6 +88,17 @@ def _optional_unit_rows(secrets):
         return None
 
 
+def _optional_account_rows(secrets):
+    """專長資料庫帳號表。讀不到時不擋 Google 登入，只是少一個角色判斷。"""
+    sheet_id = pa.secret_text(secrets, pa.SECRET_ACCOUNT_SHEET)
+    if not sheet_id or not pa.coerce_service_account(secrets.get(pa.SECRET_SERVICE_ACCOUNT)):
+        return None
+    try:
+        return _read_tab(secrets, sheet_id, pa.ACCOUNT_TAB)
+    except Exception:
+        return None
+
+
 def _do_logout():
     user = st.session_state.get("portal_user") or {}
     google = user.get("method") == "google"
@@ -123,7 +134,8 @@ def _sync_google(secrets) -> bool:
     try:
         email_rows = _read_tab(secrets, sheet_id, pa.MAP_EMAIL_TAB)
         unit_rows = _optional_unit_rows(secrets)
-        identity, code = pa.resolve_google_email(profile["email"], email_rows, unit_rows)
+        identity, code = pa.resolve_google_email(
+            profile["email"], email_rows, unit_rows, _optional_account_rows(secrets))
     except pa.SheetFormatError:
         st.session_state.pop("portal_user", None)
         st.error("統一登入對照表的欄位讀不到，請與業務科聯繫。")

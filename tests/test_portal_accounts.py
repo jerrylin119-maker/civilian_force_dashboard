@@ -158,6 +158,85 @@ class GoogleMapTests(unittest.TestCase):
         self.assertTrue(found["a@b.example"]["enabled"])
         self.assertEqual(found["a@b.example"]["account"], "池上分隊")
 
+    def test_real_sheet_headers_roles_and_several_emails(self):
+        """正式對照表沒有狀態欄；啟用填「是」；多個信箱可以對同一個帳號 ID。"""
+        units = [
+            ["帳號ID", "專長資料庫單位名稱", "資料連結表單位名稱", "所屬大隊", "角色", "備註"],
+            ["ttfd012", "池上分隊", "池上救災義消分隊", "關山大隊", "承辦人", ""],
+            ["ttfd013", "池上分隊", "池上", "關山大隊", "單位", ""],
+            ["test_battalion", "關山義消大隊", "關山", "關山大隊", "大隊", "停用"],
+            ["bn02", "成功義消大隊", "", "成功大隊", "", ""],
+            ["admin", "民力科", "", "", "科內管理者（可看全部）", ""],
+        ]
+        emails = [
+            ["Email", "帳號ID", "單位名稱", "角色", "啟用", "來源欄位", "備註"],
+            ["A@Example.com", "ttfd012", "池上分隊", "承辦人", "是", "專長資料庫", ""],
+            ["second@example.com", "ttfd012", "池上分隊", "承辦人", "是", "", "第二個信箱"],
+            ["off@example.com", "ttfd099", "某分隊", "承辦人", "否", "", ""],
+            ["hq@example.com", "admin", "民力科", "科內管理者（可看全部）", "啟用", "", ""],
+            ["bn@example.com", "bn02", "成功義消大隊", "", "Y", "", ""],
+            ["one@example.com", "ttfd013", "池上分隊", "unit", "1", "", ""],
+            ["stopped@example.com", "test_battalion", "關山義消大隊", "大隊", "TRUE", "", ""],
+        ]
+        parsed = pa.parse_unit_rows(units)
+        self.assertTrue(parsed[pa.fold_key("ttfd012")]["enabled"])
+        self.assertEqual(parsed[pa.fold_key("ttfd012")]["unit"], "池上分隊")
+        self.assertFalse(parsed[pa.fold_key("test_battalion")]["enabled"])
+        self.assertTrue(parsed[pa.fold_key("bn02")]["enabled"])
+
+        first, err = pa.resolve_google_email("a@example.com", emails, units)
+        second, err2 = pa.resolve_google_email("second@example.com", emails, units)
+        self.assertEqual(err, "")
+        self.assertEqual(err2, "")
+        self.assertEqual(first["acct"], "ttfd012")
+        self.assertEqual(second["acct"], "ttfd012")
+        self.assertEqual(first["role"], "unit")
+        self.assertEqual(first["unit"], "池上分隊")
+        self.assertEqual(first["battalion"], "關山大隊")
+
+        admin, _ = pa.resolve_google_email("hq@example.com", emails, units)
+        battalion, _ = pa.resolve_google_email("bn@example.com", emails, units)
+        english_unit, _ = pa.resolve_google_email("one@example.com", emails, units)
+        self.assertEqual(admin["role"], "admin")
+        self.assertEqual(battalion["role"], "battalion")
+        self.assertEqual(battalion["battalion"], "成功大隊")
+        self.assertEqual(english_unit["role"], "unit")
+
+        _, disabled_email = pa.resolve_google_email("off@example.com", emails, units)
+        _, disabled_account = pa.resolve_google_email("stopped@example.com", emails, units)
+        self.assertEqual(disabled_email, "not_enabled")
+        self.assertEqual(disabled_account, "not_enabled")
+
+    def test_account_sheet_role_and_battalion_name_when_mapping_role_is_blank(self):
+        self.assertEqual(pa.normalize_role("科內管理者（可看全部）"), "admin")
+        self.assertEqual(pa.normalize_role("大隊"), "battalion")
+        self.assertEqual(pa.normalize_role("承辦人"), "unit")
+        self.assertEqual(pa.normalize_role("admin"), "admin")
+        self.assertEqual(pa.normalize_role("battalion"), "battalion")
+        self.assertEqual(pa.normalize_role("", "池上分隊", "ttfd012", account_sheet_role="大隊"), "battalion")
+        self.assertEqual(pa.normalize_role("", "台東義消大隊", "bn02"), "battalion")
+        self.assertEqual(pa.normalize_role("承辦人", "池上分隊", "admin"), "admin")
+
+    def test_disabled_mapping_row_blocks_password_login(self):
+        good = pa.hash_password(PLAIN, SALT, FAST)
+        rows = account_sheet([
+            ["test_battalion", "關山義消大隊", "大隊", "測試大隊", "啟用", good, SALT],
+            ["ttfd012", "池上分隊", "承辦人", "池上", "啟用", good, SALT],
+        ])
+        unit_rows = [
+            ["帳號ID", "專長資料庫單位名稱", "資料連結表單位名稱", "所屬大隊", "角色", "備註"],
+            ["test_battalion", "關山義消大隊", "", "關山大隊", "大隊", "停用"],
+            ["ttfd012", "池上分隊", "池上救災義消分隊", "關山大隊", "承辦人", ""],
+        ]
+        blocked, err = pa.authenticate(rows, "test_battalion", PLAIN, FAST, unit_rows)
+        self.assertIsNone(blocked)
+        self.assertEqual(err, "帳號或密碼錯誤")
+        user, _ = pa.authenticate(rows, "ttfd012", PLAIN, FAST, unit_rows)
+        self.assertEqual(user["acct"], "ttfd012")
+        self.assertEqual(user["role"], "unit")
+        self.assertEqual(user["unit"], "池上分隊")
+        self.assertEqual(user["battalion"], "關山大隊")
+
 
 class SecretAndLinkTests(unittest.TestCase):
     def test_service_account_and_auth_section(self):

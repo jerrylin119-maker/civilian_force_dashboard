@@ -60,7 +60,9 @@ _UNIT_ALIASES = {
     "unit": ("專長資料庫單位名稱", "單位名稱", "所屬單位", "單位"),
     "battalion": ("所屬大隊", "大隊"),
     "role": ("角色", "role"),
-    "status": ("status", "狀態", "啟用"),
+    "note": ("備註", "备注", "note"),
+    # 正式對照表沒有這一欄。舊表若還留著，空白視為啟用，只有明確停用才關掉。
+    "status": ("status", "狀態"),
 }
 _EMAIL_ALIASES = {
     "email": ("email", "e-mail", "信箱", "電子郵件", "google信箱", "google帳號"),
@@ -68,11 +70,9 @@ _EMAIL_ALIASES = {
     "unit": ("單位名稱", "所屬單位", "單位"),
     "role": ("角色", "role"),
     "enabled": ("啟用", "狀態", "status", "enabled"),
+    "note": ("備註", "备注", "note"),
 }
 
-_ADMIN_WORDS = {"admin", "管理員", "管理者", "系統管理員", "民力科", "民力訓練科", "民力運用及訓練科", "業務科", "hq"}
-_BATTALION_WORDS = {"battalion", "大隊", "大隊帳號"}
-_UNIT_WORDS = {"unit", "單位", "分隊", "分隊帳號", "分隊承辦"}
 _ENABLED = {"啟用", "已啟用", "是", "y", "yes", "true", "1"}
 _DISABLED = {"停用", "已停用", "否", "n", "no", "false", "0"}
 
@@ -224,8 +224,26 @@ def _flag_enabled(value, blank_is_enabled: bool) -> bool:
     return False
 
 
+def _contains_disabled(*parts) -> bool:
+    return any("停用" in str(part or "") for part in parts)
+
+
+def _unit_row_enabled(role, note, status) -> bool:
+    """沒有狀態欄，或狀態是空白，都算啟用。角色或備註寫了「停用」就關掉。"""
+    if _contains_disabled(role, note):
+        return False
+    if status is None:
+        return True
+    return _flag_enabled(status, blank_is_enabled=True)
+
+
 def parse_unit_rows(rows) -> dict:
-    """帳號ID -> {account, unit, battalion, role}。status 明確停用的列略過。"""
+    """帳號ID -> {account, unit, battalion, role, note, enabled}。
+
+    同一帳號ID 只留一列（下面的覆蓋上面的）。停用的列仍留在結果裡，enabled 為 False，
+    呼叫端才知道這個帳號是被關掉，而不是對照表沒有它。
+    「資料連結表單位名稱」不拿來當登入單位，避免蓋過「專長資料庫單位名稱」。
+    """
     if not rows:
         return {}
     start = _header_row(rows, [_UNIT_ALIASES["account"], _UNIT_ALIASES["unit"], _UNIT_ALIASES["battalion"]])
@@ -239,13 +257,16 @@ def parse_unit_rows(rows) -> dict:
         account = _cell(row, found.get("account"))
         if not account:
             continue
-        if "status" in found and not _flag_enabled(_cell(row, found.get("status")), blank_is_enabled=True):
-            continue
+        role = _cell(row, found.get("role"))
+        note = _cell(row, found.get("note"))
+        status = _cell(row, found["status"]) if "status" in found else None
         out[fold_key(account)] = {
             "account": account,
             "unit": _cell(row, found.get("unit")),
             "battalion": _cell(row, found.get("battalion")),
-            "role": _cell(row, found.get("role")),
+            "role": role,
+            "note": note,
+            "enabled": _unit_row_enabled(role, note, status),
         }
     return out
 
@@ -279,28 +300,40 @@ def parse_email_rows(rows) -> dict:
     return out
 
 
-def normalize_role(role_text, org="", account="") -> str:
+def _classify_role_text(role_text):
+    """自由文字角色。空白回 None；否則 admin、battalion 或 unit。"""
     raw = "" if role_text is None else str(role_text).strip()
     compact = raw.replace(" ", "").replace("　", "")
+    if not compact:
+        return None
     folded = compact.casefold()
-    if folded in _ADMIN_WORDS or compact in _ADMIN_WORDS:
+    if "管理" in compact or "admin" in folded or "民力科" in compact:
         return ROLE_ADMIN
-    if folded in _BATTALION_WORDS or compact in _BATTALION_WORDS:
+    if "大隊" in compact or "battalion" in folded:
         return ROLE_BATTALION
-    if folded in _UNIT_WORDS or compact in _UNIT_WORDS:
-        return ROLE_UNIT
-    if compact:
-        if "admin" in folded or any(word in compact for word in ("管理員", "民力", "業務科")):
-            return ROLE_ADMIN
-        if "大隊" in compact and "分隊" not in compact:
-            return ROLE_BATTALION
-        if "分隊" in compact or "單位" in compact:
-            return ROLE_UNIT
-    org_text = "" if org is None else str(org).strip()
-    acct = fold_key(account)
-    if acct in {"admin", "管理員"} or fold_key(org_text) in {fold_key(w) for w in _ADMIN_WORDS}:
+    return ROLE_UNIT
+
+
+def _is_battalion_unit_name(name) -> bool:
+    text = "" if name is None else str(name).strip()
+    return text.endswith("義消大隊")
+
+
+def normalize_role(role_text, org="", account="", account_sheet_role="") -> str:
+    """對照表角色是自由文字，例如「科內管理者（可看全部）」「大隊」「承辦人」。
+
+    帳號 ID 是 admin 一律為民力科。專長資料庫帳號表的角色若是大隊，
+    或單位名稱結尾是「義消大隊」，也看成大隊。
+    """
+    if fold_key(account) == "admin":
         return ROLE_ADMIN
-    if "大隊" in org_text and "分隊" not in org_text:
+    for text in (role_text, account_sheet_role):
+        if _classify_role_text(text) == ROLE_ADMIN:
+            return ROLE_ADMIN
+    for text in (role_text, account_sheet_role):
+        if _classify_role_text(text) == ROLE_BATTALION:
+            return ROLE_BATTALION
+    if _is_battalion_unit_name(org):
         return ROLE_BATTALION
     return ROLE_UNIT
 
@@ -327,12 +360,19 @@ def _identity(*, acct, unit, role, battalion, display, method, email=""):
     }
 
 
+def _mapped_unit(unit_index, account):
+    if not unit_index or not account:
+        return None
+    return unit_index.get(fold_key(account))
+
+
 def identity_from_account(rec: dict, unit_index: dict | None = None) -> dict:
-    mapped = (unit_index or {}).get(fold_key(rec.get("account")))
-    unit = ((mapped or {}).get("unit") or rec.get("org") or "")
-    role_text = (mapped or {}).get("role") or rec.get("role") or ""
-    battalion = (mapped or {}).get("battalion") or ""
-    role = normalize_role(role_text, unit or rec.get("org") or "", rec.get("account"))
+    mapped = _mapped_unit(unit_index, rec.get("account")) or {}
+    unit = mapped.get("unit") or rec.get("org") or ""
+    role_text = mapped.get("role") or ""
+    battalion = mapped.get("battalion") or ""
+    role = normalize_role(role_text, unit or rec.get("org") or "", rec.get("account"),
+                          account_sheet_role=rec.get("role") or "")
     if not battalion:
         battalion = infer_battalion(unit or rec.get("org") or "", role)
     if role == ROLE_BATTALION and not battalion:
@@ -373,10 +413,26 @@ def authenticate(rows, account: str, password: str, scheme: str | None = None, u
         unit_index = parse_unit_rows(unit_rows) if unit_rows else {}
     except SheetFormatError:
         unit_index = {}
+    mapped = _mapped_unit(unit_index, rec.get("account"))
+    if mapped and not mapped.get("enabled", True):
+        return None, "帳號或密碼錯誤"
     return identity_from_account(rec, unit_index), ""
 
 
-def resolve_google_email(email: str, email_rows, unit_rows=None):
+def _account_sheet_role(account_rows, account) -> str:
+    if not account_rows or not account:
+        return ""
+    try:
+        book = parse_account_rows(account_rows)
+    except SheetFormatError:
+        return ""
+    for item in book.values():
+        if fold_key(item["account"]) == fold_key(account):
+            return item.get("role") or ""
+    return ""
+
+
+def resolve_google_email(email: str, email_rows, unit_rows=None, account_rows=None):
     """依小寫 email 找對照表。沒登記或未啟用都回 not_registered / not_enabled。"""
     key = ("" if email is None else str(email)).strip().lower()
     if not key:
@@ -391,11 +447,14 @@ def resolve_google_email(email: str, email_rows, unit_rows=None):
         units = parse_unit_rows(unit_rows) if unit_rows else {}
     except SheetFormatError:
         units = {}
-    mapped = units.get(fold_key(rec.get("account"))) if rec.get("account") else None
-    unit = rec.get("unit") or (mapped or {}).get("unit") or ""
+    mapped = _mapped_unit(units, rec.get("account"))
+    if mapped and not mapped.get("enabled", True):
+        return None, "not_enabled"
+    unit = (mapped or {}).get("unit") or rec.get("unit") or ""
     role_text = rec.get("role") or (mapped or {}).get("role") or ""
     battalion = (mapped or {}).get("battalion") or ""
-    role = normalize_role(role_text, unit, rec.get("account"))
+    sheet_role = _account_sheet_role(account_rows, rec.get("account"))
+    role = normalize_role(role_text, unit, rec.get("account"), account_sheet_role=sheet_role)
     if not battalion:
         battalion = infer_battalion(unit, role)
     if role == ROLE_BATTALION and not battalion:
