@@ -21,7 +21,7 @@ def load_portal_secrets() -> dict:
     found = {}
     for key in (
         pa.SECRET_SERVICE_ACCOUNT, pa.SECRET_ACCOUNT_SHEET, pa.SECRET_HASH_SCHEME,
-        pa.SECRET_MAP_SHEET, pa.SECRET_SSO, pa.SECRET_TRAINING_URL, "auth",
+        pa.SECRET_MAP_SHEET, pa.SECRET_SSO, pa.SECRET_TRAINING_URL, "auth", "case_registry",
     ):
         try:
             if key in src:
@@ -65,14 +65,14 @@ def fetch_sheet_values(info: dict, spreadsheet_id: str, tab: str):
 @st.cache_data(ttl=60, show_spinner=False)
 def _cached_tab(spreadsheet_id: str, tab: str, client_email: str):
     secrets = load_portal_secrets()
-    info = pa.coerce_service_account(secrets.get(pa.SECRET_SERVICE_ACCOUNT))
+    info = pa.service_account_from_secrets(secrets)
     if not info or info.get("client_email") != client_email:
         raise pa.SheetFormatError("服務帳戶")
     return fetch_sheet_values(info, spreadsheet_id, tab)
 
 
 def _read_tab(secrets, spreadsheet_id: str, tab: str):
-    info = pa.coerce_service_account(secrets.get(pa.SECRET_SERVICE_ACCOUNT))
+    info = pa.service_account_from_secrets(secrets)
     if not info or not spreadsheet_id:
         return None
     return _cached_tab(spreadsheet_id, tab, info["client_email"])
@@ -80,7 +80,7 @@ def _read_tab(secrets, spreadsheet_id: str, tab: str):
 
 def _optional_unit_rows(secrets):
     sheet_id = pa.secret_text(secrets, pa.SECRET_MAP_SHEET)
-    if not sheet_id or not pa.coerce_service_account(secrets.get(pa.SECRET_SERVICE_ACCOUNT)):
+    if not sheet_id or not pa.service_account_from_secrets(secrets):
         return None
     try:
         return _read_tab(secrets, sheet_id, pa.MAP_UNIT_TAB)
@@ -91,7 +91,7 @@ def _optional_unit_rows(secrets):
 def _optional_account_rows(secrets):
     """專長資料庫帳號表。讀不到時不擋 Google 登入，只是少一個角色判斷。"""
     sheet_id = pa.secret_text(secrets, pa.SECRET_ACCOUNT_SHEET)
-    if not sheet_id or not pa.coerce_service_account(secrets.get(pa.SECRET_SERVICE_ACCOUNT)):
+    if not sheet_id or not pa.service_account_from_secrets(secrets):
         return None
     try:
         return _read_tab(secrets, sheet_id, pa.ACCOUNT_TAB)
@@ -126,7 +126,7 @@ def _sync_google(secrets) -> bool:
     if current.get("method") == "google" and current.get("email") == profile["email"]:
         return False
     sheet_id = pa.secret_text(secrets, pa.SECRET_MAP_SHEET)
-    if not sheet_id or not pa.coerce_service_account(secrets.get(pa.SECRET_SERVICE_ACCOUNT)):
+    if not sheet_id or not pa.service_account_from_secrets(secrets):
         st.session_state.pop("portal_user", None)
         st.warning("尚未設定統一登入對照表，暫時不能用 Google 帳號進入。請改用帳號密碼，或與業務科聯繫。")
         _wide(st.button, "登出這個 Google 帳號", key="portal_google_logout_noconfig", on_click=st.logout)
@@ -195,7 +195,7 @@ def _render_logged_in(user, secrets):
 
 
 def _render_password_login(secrets):
-    info = pa.coerce_service_account(secrets.get(pa.SECRET_SERVICE_ACCOUNT))
+    info = pa.service_account_from_secrets(secrets)
     sheet_id = pa.secret_text(secrets, pa.SECRET_ACCOUNT_SHEET)
     if not info or not sheet_id:
         st.info("帳號密碼登入尚未設定完成。設定完成後，請使用義消專長資料庫的帳號與密碼。")

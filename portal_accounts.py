@@ -491,6 +491,29 @@ def coerce_service_account(raw):
     return data
 
 
+def service_account_from_secrets(secrets):
+    """讀試算表用的服務帳戶。
+
+    有填而且有效的 GOOGLE_SERVICE_ACCOUNT 優先。否則用補捐助已經設好的
+    [case_registry.service_account]，不必再複製一把私鑰。兩個都沒有就回 None。
+    """
+    if secrets is None:
+        return None
+    try:
+        primary = secrets.get(SECRET_SERVICE_ACCOUNT)
+    except Exception:
+        primary = None
+    chosen = coerce_service_account(primary)
+    if chosen:
+        return chosen
+    try:
+        registry = secrets.get("case_registry") or {}
+        raw = registry.get("service_account") if hasattr(registry, "get") else None
+    except Exception:
+        return None
+    return coerce_service_account(raw)
+
+
 def secret_text(secrets, key) -> str:
     if secrets is None:
         return ""

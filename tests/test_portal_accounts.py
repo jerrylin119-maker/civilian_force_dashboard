@@ -239,6 +239,35 @@ class GoogleMapTests(unittest.TestCase):
 
 
 class SecretAndLinkTests(unittest.TestCase):
+    def test_service_account_from_secrets_prefers_google_then_case_registry(self):
+        def account(email):
+            return {
+                "type": "service_account",
+                "project_id": "demo",
+                "client_email": email,
+                "private_key": "-----BEGIN PRIVATE KEY-----\nFAKE\n",
+            }
+
+        google = account("google@example.com")
+        case = account("case@example.com")
+        only_google = pa.service_account_from_secrets({pa.SECRET_SERVICE_ACCOUNT: google})
+        only_case = pa.service_account_from_secrets({"case_registry": {"service_account": case}})
+        both = pa.service_account_from_secrets({
+            pa.SECRET_SERVICE_ACCOUNT: google,
+            "case_registry": {"service_account": case},
+        })
+        neither = pa.service_account_from_secrets({})
+        self.assertEqual(only_google["client_email"], "google@example.com")
+        self.assertEqual(only_case["client_email"], "case@example.com")
+        self.assertEqual(both["client_email"], "google@example.com")
+        self.assertIsNone(neither)
+        self.assertIsNone(pa.service_account_from_secrets(None))
+        invalid_google = pa.service_account_from_secrets({
+            pa.SECRET_SERVICE_ACCOUNT: {"client_email": "half@example.com"},
+            "case_registry": {"service_account": case},
+        })
+        self.assertEqual(invalid_google["client_email"], "case@example.com")
+
     def test_service_account_and_auth_section(self):
         self.assertIsNone(pa.coerce_service_account(""))
         self.assertIsNone(pa.coerce_service_account('{"client_email":"a@b.c"}'))

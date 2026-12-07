@@ -126,9 +126,9 @@ git pull
 
 ### 您要做的事（依順序）
 
-1. 準備一個 Google 服務帳戶（如果評核系統已經有，用同一個即可）。
-2. 把「義消專長資料庫」的帳號試算表，以「檢視者」共用給這個服務帳戶。
-3. 新建一份「義消系統統一登入對照表」，也以「檢視者」共用給同一個服務帳戶。
+1. 服務帳戶沿用補捐助已經放在 `[case_registry.service_account]` 的那一組即可，不必再複製一把私鑰。只有想用另一組時才另外填 `GOOGLE_SERVICE_ACCOUNT`。
+2. 把「義消專長資料庫」的帳號試算表，以「檢視者」共用給這個服務帳戶的 `client_email`。
+3. 「義消系統統一登入對照表」也以「檢視者」共用給同一個 `client_email`。
 4. 自己準備一長串亂碼，當作三個系統之間的共用密鑰。
 5. 有訓練系統網址時再填上。沒有可以先略過。
 6. Google 登入可以最後做。沒做之前，各單位先用原本的帳號密碼。
@@ -142,12 +142,12 @@ git pull
 | `admin_password` | 科內維護模式 | 維護模式關閉 |
 | `github_pat` | 留言等資料備份到 GitHub | 不備份，網站仍可用 |
 | `[case_registry]` 的 `backend`、`spreadsheet_id`、`worksheet` | 補捐助案件登錄 | 案件登錄整頁不出現 |
-| `[case_registry.service_account]` | 案件登錄用的服務帳戶整份 JSON | 同上 |
+| `[case_registry.service_account]` | 案件登錄用的服務帳戶。統一登入沒有另外填 `GOOGLE_SERVICE_ACCOUNT` 時，也用這組讀試算表 | 案件登錄整頁不出現。統一登入若也沒有另一組服務帳戶，帳號密碼與 Google 對照都無法使用 |
 | `[suggestions]` 的 `anthropic_api_key`（`model` 可不填） | 建議修正的文字整理 | 仍可送出原文，只是沒有整理 |
-| `GOOGLE_SERVICE_ACCOUNT` | 讀帳號表、讀統一登入對照表。整份服務帳戶 JSON | 帳號密碼登入與 Google 對照都無法使用 |
-| `ACCOUNT_SHEET_ID` | 義消專長資料庫帳號試算表的 ID | 不能用帳號密碼登入 |
+| `GOOGLE_SERVICE_ACCOUNT` | 可不填。已有 `[case_registry.service_account]` 就不必再貼第二把私鑰。有填而且有效時，統一登入優先用這一組 | 改用 `[case_registry.service_account]`。兩組都沒有時，帳號密碼登入與 Google 對照都無法使用 |
+| `ACCOUNT_SHEET_ID` | 義消專長資料庫帳號試算表的 ID。這份表要以「檢視者」共用給實際採用的服務帳戶的 `client_email` | 不能用帳號密碼登入 |
 | `ACCOUNT_HASH_SCHEME` | 可不填。不填即 `pbkdf2_sha256_260000_bytes` | 用預設演算法 |
-| `SSO_MAP_SHEET_ID` | 「義消系統統一登入對照表」的 ID | 不能用 Google 帳號登入；帳號密碼仍可用 |
+| `SSO_MAP_SHEET_ID` | 「義消系統統一登入對照表」的 ID。這份表也要以「檢視者」共用給同一個服務帳戶的 `client_email` | 不能用 Google 帳號登入；帳號密碼仍可用 |
 | `SSO_SHARED_SECRET` | 跳到其他系統時的共用密鑰 | 登入可以，跳轉按鈕停用 |
 | `SSO_TARGET_TRAINING_URL` | 116 年義消訓練管制系統的網址 | 只有訓練那個按鈕停用 |
 | `[auth]` 的 `redirect_uri`、`cookie_secret`、`client_id`、`client_secret`、`server_metadata_url` | 「用 Google 帳號登入」 | 不顯示 Google 按鈕 |
@@ -177,7 +177,7 @@ server_metadata_url = "https://accounts.google.com/.well-known/openid-configurat
 2. 會用到的欄位是：帳號、所屬單位、角色、顯示名稱、狀態、密碼雜湊、密碼鹽值。欄位順序可以不同，多出來的欄沒關係。
 3. 「狀態」必須正好是「啟用」才登得進去。停用的帳號會被當成密碼錯誤。
 4. 名為「加密密碼(管理員查看用)」的欄，這個網站完全不讀。請繼續不要把那一欄的內容外傳。
-5. 按「共用」，加入服務帳戶的 email（JSON 裡的 `client_email`，樣子像 `某某@某某.iam.gserviceaccount.com`），權限選「檢視者」。
+5. 按「共用」，加入服務帳戶的 email（JSON 裡的 `client_email`，樣子像 `某某@某某.iam.gserviceaccount.com`），權限選「檢視者」。統一登入若沿用 `[case_registry.service_account]`，就共用給那一組的 `client_email`。帳號試算表（`ACCOUNT_SHEET_ID`）和對照表（`SSO_MAP_SHEET_ID`）都要這樣共用，權限都是「檢視者」。
 
 登入之後只分成三種：單位（只進自己的單位）、大隊（可進該大隊各單位）、民力科（可進全部）。角色欄可以寫中文句子，系統只看裡面有沒有這幾個字：
 
