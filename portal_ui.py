@@ -271,6 +271,25 @@ def _render_portal_section():
     _render_google_button(secrets)
 
 
+def render_sidebar_intro():
+    """側邊欄最上方：這個網站是什麼、怎麼登入、各系統做什麼。"""
+    st.title("民力科系統入口網站")
+    st.caption("臺東縣消防局 民力運用及訓練科")
+    st.markdown(
+        "這裡是民力科各系統的入口。先登入，再前往需要的系統。\n\n"
+        "**怎麼登入**\n\n"
+        "義消單位：用專長資料庫的帳號密碼，或 Google 帳號，在主畫面上方登入。\n\n"
+        "補捐助案件：仍用業務科的帳號密碼，在補捐助頁登入。\n\n"
+        "**各系統**\n\n"
+        "- 義消專長資料庫（人員專長與裝備清冊）\n"
+        "- 義勇消防組織業務自主評核（各單位填寫自評）\n"
+        "- 116年義消訓練管制系統（訓練場次填報、成果與核銷）\n"
+        "- 補捐助案件專區（申請、核銷與案件登錄）\n"
+        "- 本網站其他分頁（義消業務、福利、訓練說明，以及意見回報）"
+    )
+    st.caption("帳號或登入問題請洽民力運用及訓練科")
+
+
 def render_portal_sidebar():
     user = st.session_state.get("portal_user")
     st.markdown("#### 🔐 義消統一登入")

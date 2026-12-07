@@ -85,9 +85,9 @@ _IS_PORTAL_VIEW = _PAGE_VIEW == "portal"
 if _IS_SUBSIDY_VIEW:
     _PAGE_TITLE, _PAGE_ICON = "民力運用及訓練科 — 補捐助專區", "💰"
 elif _IS_PORTAL_VIEW:
-    _PAGE_TITLE, _PAGE_ICON = "民力運用及訓練科 — 義消系統統一登入", "🔐"
+    _PAGE_TITLE, _PAGE_ICON = "民力科系統入口網站", "🔐"
 else:
-    _PAGE_TITLE, _PAGE_ICON = "臺東縣消防局民力運用及訓練科 — 義消業務資訊看板", "🚒"
+    _PAGE_TITLE, _PAGE_ICON = "民力科系統入口網站", "🚒"
 st.set_page_config(
     page_title=_PAGE_TITLE,
     page_icon=_PAGE_ICON,
@@ -2491,8 +2491,7 @@ def jump_to_task_view(target_category, target_title):
 # 側邊欄設計 (★ 依承辦人即時列出業務並支援點擊直達切換頁面)
 with st.sidebar:
     st.image("https://img.icons8.com/fluency/96/fire-truck.png", width=60)
-    st.title("民力看板控制台")
-    st.caption("🏢 臺東縣消防局 民力運用及訓練科")
+    portal_ui.render_sidebar_intro()
     st.markdown("---")
     portal_ui.render_portal_sidebar()
     st.markdown("---")
