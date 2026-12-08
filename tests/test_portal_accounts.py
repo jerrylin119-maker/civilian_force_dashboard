@@ -332,3 +332,13 @@ class SecretAndLinkTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_logged_out_sidebar_lists_systems_and_subsidy():
+    import pathlib
+    src = pathlib.Path(__file__).resolve().parents[1].joinpath("portal_ui.py").read_text(encoding="utf-8")
+    section = src[src.index("def _render_portal_section"):]
+    section = section[: section.index("\ndef ", 1)]
+    assert section.index("_render_google_button") < section.index("_render_jump_preview")
+    assert "請先在上方登入" in src
+    assert pa.SUBSIDY_URL.endswith("?view=subsidy")

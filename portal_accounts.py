@@ -41,6 +41,8 @@ AUTH_FIELDS = ("redirect_uri", "cookie_secret", "client_id", "client_secret", "s
 # 直接開「義消專長資料庫」頁面（網址是中文頁名的百分比編碼），不要停在專長資料庫 App 的首頁。
 SPECIALTY_URL = "https://ttfd-volunteer.streamlit.app/%E7%BE%A9%E6%B6%88%E5%B0%88%E9%95%B7%E8%B3%87%E6%96%99%E5%BA%AB"
 ASSESSMENT_URL = "https://volunteerassessment.streamlit.app/"
+SUBSIDY_URL = "https://civilianforcedashboard.streamlit.app/?view=subsidy"
+
 JUMP_TARGETS = (
     {"key": "specialty", "label": "義消專長資料庫", "url": SPECIALTY_URL},
     {"key": "assessment", "label": "義勇消防組織業務自主評核", "url": ASSESSMENT_URL},
