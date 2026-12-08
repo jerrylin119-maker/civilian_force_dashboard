@@ -178,9 +178,29 @@ def _render_jumps(user, secrets, compact=False):
                 _wide(st.button, item["label"], disabled=True, key=f"portal_jump_off_{item['key']}")
                 if item["note"] and secret:
                     st.caption(item["note"])
+    _render_subsidy_link()
+
+
+def _render_subsidy_link():
+    """補捐助專區不用統一登入：任何人都能瀏覽，案件登錄仍用業務科帳號在那一頁登入。"""
+    _wide(st.link_button, "補捐助專區", pa.SUBSIDY_URL)
+    st.caption("補捐助專區不需要先登入就能瀏覽；案件登錄仍用業務科的帳號密碼，在補捐助頁登入。")
+
+
+def _render_jump_preview(compact=False):
+    """還沒登入時先列出各系統；點了只提示要先登入，不會開出連結。"""
+    st.markdown("##### 可前往的系統" if compact else "#### 可前往的系統")
+    for item in pa.JUMP_TARGETS:
+        if _wide(st.button, item["label"], key=f"portal_jump_preview_{item['key']}"):
+            st.session_state["portal_jump_need_login"] = item["label"]
+    wanted = st.session_state.get("portal_jump_need_login")
+    if wanted:
+        st.warning(f"請先在上方登入，才能進入「{wanted}」。")
+    _render_subsidy_link()
 
 
 def _render_logged_in(user, secrets, compact=False):
+    st.session_state.pop("portal_jump_need_login", None)
     label = pa.ROLE_LABELS.get(user.get("role"), "單位")
     scope = {
         pa.ROLE_UNIT: "可以進入本單位的系統",
@@ -269,6 +289,7 @@ def _render_portal_section(compact=False):
         return
     _render_password_login(secrets, compact)
     _render_google_button(secrets)
+    _render_jump_preview(compact)
 
 
 def render_sidebar_title():
