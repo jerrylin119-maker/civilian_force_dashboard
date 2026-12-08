@@ -26,6 +26,7 @@ def visible_doc_links(task):
     return doc_links
 import case_pages
 import case_registry
+import subsidy_sso
 import portal_ui
 import subsidy_content as sc
 from maintenance_auth import MAINTENANCE_DISABLED_MESSAGE, maintenance_passwords
@@ -2400,6 +2401,10 @@ def render_subsidy_view():
         <p>義消申請補縣府及各鄉鎮公所補捐助案件 | 業務 SOP • 申請案件注意要點 • 錯誤樣態歷史案例 • 計畫書產生器 • 核銷自我檢核</p>
     </div>
     """, unsafe_allow_html=True)
+    if case_pages.is_enabled():
+        # 從入口網站帶通行證過來就直接登入補捐助帳號（科室帳號仍用原本帳密）
+        subsidy_sso.accept(st, lambda: case_pages.get_accounts(case_pages.get_registry(case_pages.get_config())))
+        subsidy_sso.show_notice(st)
     case_pages.render_login_status_bar(can_jump=case_pages.is_enabled())
 
     tabs = SUBSIDY_VIEW_TABS + ([CASE_TAB] if case_pages.is_enabled() else [])

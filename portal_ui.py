@@ -178,7 +178,24 @@ def _render_jumps(user, secrets, compact=False):
                 _wide(st.button, item["label"], disabled=True, key=f"portal_jump_off_{item['key']}")
                 if item["note"] and secret:
                     st.caption(item["note"])
-    _render_subsidy_link()
+    _render_subsidy_sso_link(user, secret)
+
+
+def _render_subsidy_sso_link(user, secret):
+    """登入後的補捐助按鈕：帶通行證，直接登入並打開計畫書產生器。"""
+    import sso
+
+    url = None
+    if secret:
+        try:
+            url = sso.append_sso(pa.SUBSIDY_GENERATOR_URL, sso.sign_token(secret, user))
+        except sso.TokenError:
+            url = None
+    if url:
+        _wide(st.link_button, "補捐助專區（計畫書產生器）", url, type="primary")
+        st.caption("會直接以本單位的補捐助帳號登入，並打開計畫書產生器。業務科室帳號仍在補捐助頁用原帳密登入。")
+    else:
+        _render_subsidy_link()
 
 
 def _render_subsidy_link():
