@@ -39,7 +39,7 @@ streamlit run app.py
 
 瀏覽器網址：`http://localhost:8501`
 
-義消單位的統一登入在首頁最上方，也可以只開登入頁：`http://localhost:8501/?view=portal`。設定方式見下方「義消系統統一登入」。
+義消單位的統一登入在首頁左側欄最上方（登入框下面是網站說明，主畫面內容不變），也可以只開登入頁：`http://localhost:8501/?view=portal`。設定方式見下方「義消系統統一登入」。
 
 ---
 

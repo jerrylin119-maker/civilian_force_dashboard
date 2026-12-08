@@ -2460,8 +2460,7 @@ st.markdown("""
 # 顯示任何跨頁通知提示
 show_flash_message()
 
-# 義消單位在這裡登入一次，再跳到專長資料庫、評核與訓練系統。跟補捐助案件登入分開。
-portal_ui.render_portal_section()
+# 義消統一登入放在左側欄（見下方 with st.sidebar），主畫面維持原本內容。
 
 # 分類圖示對照
 CATEGORY_ICON_MAP = {
@@ -2491,9 +2490,11 @@ def jump_to_task_view(target_category, target_title):
 # 側邊欄設計 (★ 依承辦人即時列出業務並支援點擊直達切換頁面)
 with st.sidebar:
     st.image("https://img.icons8.com/fluency/96/fire-truck.png", width=60)
-    portal_ui.render_sidebar_intro()
+    portal_ui.render_sidebar_title()
+    # 義消單位在這裡登入一次，再跳到專長資料庫、評核與訓練系統。跟補捐助案件登入分開。
+    portal_ui.render_portal_section(compact=True)
     st.markdown("---")
-    portal_ui.render_portal_sidebar()
+    portal_ui.render_sidebar_intro()
     st.markdown("---")
 
     # 0. ⭐ 三個新系統（固定排在最前面，用不同顏色醒目提醒）

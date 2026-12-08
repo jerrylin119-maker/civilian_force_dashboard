@@ -160,7 +160,7 @@ def _sync_google(secrets) -> bool:
     return False
 
 
-def _render_jumps(user, secrets):
+def _render_jumps(user, secrets, compact=False):
     secret = pa.secret_text(secrets, pa.SECRET_SSO)
     training = pa.secret_text(secrets, pa.SECRET_TRAINING_URL)
     st.markdown("#### 進入其他系統")
@@ -168,7 +168,8 @@ def _render_jumps(user, secrets):
     if not secret:
         st.info(_MISSING_SSO_NOTE)
     links = pa.build_jump_links(user, secret, training)
-    columns = st.columns(len(links) or 1)
+    # 側邊欄很窄，按鈕改成上下排。
+    columns = [st.container() for _ in links] if compact else st.columns(len(links) or 1)
     for column, item in zip(columns, links):
         with column:
             if item["url"]:
@@ -179,7 +180,7 @@ def _render_jumps(user, secrets):
                     st.caption(item["note"])
 
 
-def _render_logged_in(user, secrets):
+def _render_logged_in(user, secrets, compact=False):
     label = pa.ROLE_LABELS.get(user.get("role"), "單位")
     scope = {
         pa.ROLE_UNIT: "可以進入本單位的系統",
@@ -191,17 +192,17 @@ def _render_logged_in(user, secrets):
     if user.get("method") == "google" and user.get("email"):
         st.caption(f"Google 帳號：{user['email']}")
     _wide(st.button, "登出", key="portal_logout", on_click=_do_logout)
-    _render_jumps(user, secrets)
+    _render_jumps(user, secrets, compact)
 
 
-def _render_password_login(secrets):
+def _render_password_login(secrets, compact=False):
     info = pa.service_account_from_secrets(secrets)
     sheet_id = pa.secret_text(secrets, pa.SECRET_ACCOUNT_SHEET)
     if not info or not sheet_id:
         st.info("帳號密碼登入尚未設定完成。設定完成後，請使用義消專長資料庫的帳號與密碼。")
         return
     with st.form("portal_password_login"):
-        left, right = st.columns(2)
+        left, right = (st.container(), st.container()) if compact else st.columns(2)
         account = left.text_input("帳號", placeholder="與義消專長資料庫相同")
         password = right.text_input("密碼", type="password")
         submitted = st.form_submit_button("登入", type="primary")
@@ -245,40 +246,43 @@ def _wide(fn, *args, **kwargs):
         return fn(*args, use_container_width=True, **kwargs)
 
 
-def render_portal_section():
-    """主看板上方，以及 ?view=portal 專用頁，都用這一個區塊。"""
+def render_portal_section(compact=False):
+    """登入區塊。主看板放在左側欄（compact=True），?view=portal 專用頁放在主畫面。"""
     try:
-        _render_portal_section()
+        _render_portal_section(compact)
     except Exception:
         import traceback
         traceback.print_exc()
         st.warning("統一登入暫時無法顯示，請稍後再試。看板其他功能不受影響。")
 
 
-def _render_portal_section():
+def _render_portal_section(compact=False):
     secrets = load_portal_secrets()
-    st.markdown("### 🔐 義消系統統一登入")
+    st.markdown("#### 🔐 義消系統統一登入" if compact else "### 🔐 義消系統統一登入")
     st.caption(
         "各分隊、大隊只要在這裡登入一次，就可以進入義消專長資料庫、業務自主評核和訓練管制系統，不必各自再登入一次。"
-        " 只看登入頁的網址：https://civilianforcedashboard.streamlit.app/?view=portal"
     )
     blocked = _sync_google(secrets) if pa.auth_is_ready(secrets) else False
     user = None if blocked else st.session_state.get("portal_user")
     if user:
-        _render_logged_in(user, secrets)
+        _render_logged_in(user, secrets, compact)
         return
-    _render_password_login(secrets)
+    _render_password_login(secrets, compact)
     _render_google_button(secrets)
 
 
-def render_sidebar_intro():
-    """側邊欄最上方：這個網站是什麼、怎麼登入、各系統做什麼。"""
+def render_sidebar_title():
+    """側邊欄最上方的網站名稱。"""
     st.title("民力科系統入口網站")
     st.caption("臺東縣消防局 民力運用及訓練科")
+
+
+def render_sidebar_intro():
+    """側邊欄登入框下方：這個網站是什麼、怎麼登入、各系統做什麼。"""
     st.markdown(
         "這裡是民力科各系統的入口。先登入，再前往需要的系統。\n\n"
         "**怎麼登入**\n\n"
-        "義消單位：用專長資料庫的帳號密碼，或 Google 帳號，在主畫面上方登入。\n\n"
+        "義消單位：用專長資料庫的帳號密碼，或 Google 帳號，在左側上方登入。\n\n"
         "補捐助案件：仍用業務科的帳號密碼，在補捐助頁登入。\n\n"
         "**各系統**\n\n"
         "- 義消專長資料庫（人員專長與裝備清冊）\n"
@@ -288,18 +292,6 @@ def render_sidebar_intro():
         "- 本網站其他分頁（義消業務、福利、訓練說明，以及意見回報）"
     )
     st.caption("帳號或登入問題請洽民力運用及訓練科")
-
-
-def render_portal_sidebar():
-    user = st.session_state.get("portal_user")
-    st.markdown("#### 🔐 義消統一登入")
-    if not user:
-        st.caption("請用主畫面上方的「義消系統統一登入」。")
-        return
-    who = user.get("display") or user.get("acct") or ""
-    label = pa.ROLE_LABELS.get(user.get("role"), "")
-    st.caption(f"已登入：{who}" + (f"（{label}）" if label else ""))
-    _wide(st.button, "登出義消系統", key="portal_side_logout", on_click=_do_logout)
 
 
 def render_portal_page():

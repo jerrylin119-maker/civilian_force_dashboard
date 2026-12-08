@@ -314,6 +314,10 @@ class SecretAndLinkTests(unittest.TestCase):
         self.assertIn('view", "") == "subsidy"', app)
         self.assertIn("民力科系統入口網站", app)
         self.assertIn("render_sidebar_intro", app)
+        # 登入框在左側欄，說明文字在登入框下面；主畫面不再放登入區塊。
+        sidebar = app[app.index("with st.sidebar:"):]
+        self.assertLess(sidebar.index("render_portal_section(compact=True)"), sidebar.index("render_sidebar_intro()"))
+        self.assertEqual(app.count("portal_ui.render_portal_section("), 1)
         self.assertNotIn("民力看板控制台", app)
         self.assertIn("帳號或登入問題請洽民力運用及訓練科", ui)
         self.assertIn("人員專長與裝備清冊", ui)
