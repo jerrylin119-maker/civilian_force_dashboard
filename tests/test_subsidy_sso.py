@@ -41,3 +41,13 @@ def test_portal_generator_link_carries_token():
     tok = sso.sign_token("k" * 32, {"acct": "ttfd003", "unit": "台東分隊", "role": "unit", "battalion": "台東大隊"})
     url = sso.append_sso(pa.SUBSIDY_GENERATOR_URL, tok)
     assert "view=subsidy" in url and "tab=generator" in url and "sso=" in url
+
+
+def test_subsidy_login_box_offers_unified_login_first():
+    import pathlib
+    src = pathlib.Path(__file__).resolve().parents[1].joinpath("case_pages.py").read_text(encoding="utf-8")
+    box = src[src.index("def _login_box"):]
+    box = box[: box.index("\ndef ", 1)]
+    assert box.index("_unified_login_form") < box.index("case_login")
+    logout = src[src.index("def _logout_case_user"):]
+    assert "portal_user" in logout[: logout.index("\ndef ", 1)]

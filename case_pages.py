@@ -110,7 +110,8 @@ def invalidate_cases(reg):
 
 
 def _logout_case_user():
-    for key in ("case_user", "case_handoff", "case_handoff_detail", "case_nav"):
+    # 也清掉入口網站登入，否則補捐助專區會馬上再自動登入回來
+    for key in ("case_user", "case_handoff", "case_handoff_detail", "case_nav", "portal_user"):
         st.session_state.pop(key, None)
 
 
@@ -153,26 +154,55 @@ def _open_suggest():
     st.session_state["case_nav"] = "💡 建議修正"
 
 
+def _unified_login_form(book):
+    """義消單位：用專長資料庫帳號密碼（與入口網站相同）登入，對到補捐助帳號。"""
+    import portal_ui
+    import subsidy_sso
+
+    st.markdown("#### 🔐 登入（與義消專長資料庫、入口網站同一組帳號密碼）")
+    if not portal_ui.unified_login_ready():
+        st.info("統一登入尚未設定完成，請先用下方的補捐助帳號登入。")
+        return
+    with st.form("case_unified_login"):
+        account = st.text_input("帳號", placeholder="例如 ttfd003，與義消專長資料庫相同")
+        pw = st.text_input("密碼", type="password")
+        go = st.form_submit_button("登入", type="primary")
+    if not go:
+        return
+    identity, err = portal_ui.unified_authenticate(account, pw)
+    if not identity:
+        st.error(err)
+        return
+    acct = subsidy_sso.find_case_account(book.load(), identity)
+    if acct is None:
+        st.error("您的單位還沒有補捐助帳號，請洽民力運用及訓練科。")
+        return
+    st.session_state["portal_user"] = identity
+    st.session_state["case_user"] = acct
+    st.rerun()
+
+
 def _login_box(book):
+    _unified_login_form(book)
     accounts = book.list_accounts()
     if not accounts:
         st.error("沒有可用的帳號，請通知管理者。")
         return
-    st.markdown("#### 🔐 案件登錄系統登入")
-    with st.form("case_login"):
-        pick = st.selectbox("帳號（單位名稱）", accounts, index=None, placeholder="請選擇單位",
-                            format_func=_account_label)
-        pw = st.text_input("密碼", type="password")
-        go = st.form_submit_button("登入")
-    if go:
-        if pick is None:
-            st.error("請選擇單位")
-            return
-        acct, err = book.login(pick.login, pw)
-        if acct:
-            st.session_state["case_user"] = acct
-            st.rerun()
-        st.error(err or "帳號或密碼錯誤")
+    with st.expander("業務科室（緊急救護科等）請由此用補捐助帳號登入"):
+        with st.form("case_login"):
+            pick = st.selectbox("帳號（單位名稱）", accounts, index=None, placeholder="請選擇單位",
+                                format_func=_account_label)
+            pw = st.text_input("密碼", type="password")
+            go = st.form_submit_button("登入")
+        if go:
+            if pick is None:
+                st.error("請選擇單位")
+                return
+            acct, err = book.login(pick.login, pw)
+            if acct:
+                st.session_state["case_user"] = acct
+                st.rerun()
+            st.error(err or "帳號或密碼錯誤")
 
 
 # ---------------------------------------------------------------- 共用
