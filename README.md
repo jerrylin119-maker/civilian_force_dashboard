@@ -258,7 +258,7 @@ server_metadata_url = "https://accounts.google.com/.well-known/openid-configurat
 
 三個目的地：
 
-- 義消專長資料庫：`https://ttfd-volunteer.streamlit.app/`
+- 義消專長資料庫：`https://ttfd-volunteer.streamlit.app/義消專長資料庫`（直接進入專長資料庫頁面）
 - 義勇消防組織業務自主評核：`https://volunteerassessment.streamlit.app/`
 - 116 年義消訓練管制系統：Secrets 的 `SSO_TARGET_TRAINING_URL`
 

@@ -286,7 +286,7 @@ class SecretAndLinkTests(unittest.TestCase):
         self.assertIn("SSO_SHARED_SECRET", blocked[0]["note"])
         links = pa.build_jump_links(user, "sso-test-secret", "https://script.google.com/macros/s/abc/exec", now=2_000)
         self.assertEqual([item["label"] for item in links], ["義消專長資料庫", "義勇消防組織業務自主評核", "116年義消訓練管制系統"])
-        self.assertTrue(links[0]["url"].startswith("https://ttfd-volunteer.streamlit.app/?sso="))
+        self.assertTrue(links[0]["url"].startswith("https://ttfd-volunteer.streamlit.app/%E7%BE%A9%E6%B6%88%E5%B0%88%E9%95%B7%E8%B3%87%E6%96%99%E5%BA%AB?sso="))
         self.assertIn("sso=", links[2]["url"])
         tokens = [item["url"].split("sso=", 1)[1] for item in links]
         self.assertEqual(len(set(tokens)), 3)
