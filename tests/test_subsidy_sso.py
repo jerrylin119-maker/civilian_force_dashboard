@@ -48,6 +48,13 @@ def test_subsidy_login_box_offers_unified_login_first():
     src = pathlib.Path(__file__).resolve().parents[1].joinpath("case_pages.py").read_text(encoding="utf-8")
     box = src[src.index("def _login_box"):]
     box = box[: box.index("\ndef ", 1)]
-    assert box.index("_unified_login_form") < box.index("case_login")
+    assert "unified_authenticate" in box and "section_login_for_id" in box
+    assert "selectbox" not in box
     logout = src[src.index("def _logout_case_user"):]
     assert "portal_user" in logout[: logout.index("\ndef ", 1)]
+
+
+def test_section_ids_map_to_existing_section_accounts():
+    assert ss.section_login_for_id(" TTFD035 ") == "緊急救護科"
+    assert ss.section_login_for_id("ttfd003") == ""
+    assert set(ss.SECTION_IDS.values()) == set(ca.SECTIONS)

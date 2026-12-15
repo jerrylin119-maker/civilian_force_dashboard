@@ -163,9 +163,9 @@ class AccountTests(unittest.TestCase):
         start = text.index("def _login_box")
         end = text.index("\ndef ", start + 1)
         body = text[start:end]
-        self.assertIn("selectbox", body)
-        self.assertIn("index=None", body)
-        self.assertIn("請選擇單位", body)
+        # 帳號用輸入的（ttfd…），不再從單位名稱選單選
+        self.assertNotIn("selectbox", body)
+        self.assertIn('text_input("帳號"', body)
         self.assertNotIn("0000", body)
         self.assertNotIn("民力訓練科", body)
         self.assertNotIn("初次使用", body)

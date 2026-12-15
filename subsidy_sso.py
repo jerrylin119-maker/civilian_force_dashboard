@@ -21,6 +21,20 @@ UNIT_ALIASES = {
     "民力運用科": ADMIN_LOGIN,
 }
 NOTICE_KEY = "subsidy_sso_notice"
+# 業務科室的登入帳號（與局內 ttfd 帳號一致）→ 補捐助科室帳號名稱。密碼仍是補捐助自己的。
+SECTION_IDS = {
+    "ttfd025": "民力訓練科",
+    "ttfd035": "緊急救護科",
+    "ttfd045": "資通作業科",
+    "ttfd024": "災害搶救科",
+    "ttfd023": "預防調查科",
+    "ttfd022": "綜合企劃科",
+}
+
+
+def section_login_for_id(account) -> str:
+    key = ("" if account is None else str(account)).strip().casefold()
+    return SECTION_IDS.get(key, "")
 
 _NONCE_LOCK = threading.Lock()
 _USED_NONCES: dict = {}
