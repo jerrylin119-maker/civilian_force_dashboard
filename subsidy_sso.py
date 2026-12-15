@@ -104,6 +104,7 @@ def accept(st, get_book) -> None:
     """補捐助專區一開始呼叫。get_book() 回傳 case_accounts.AccountBook；失敗時不擋畫面。"""
     token = _read_token(st)
     if token is None:
+        _accept_portal_session(st, get_book)
         return
     try:
         if st.session_state.get("case_user") is not None:
@@ -130,6 +131,19 @@ def accept(st, get_book) -> None:
         print(f"[補捐助專區] 入口網站登入沒有完成：{type(exc).__name__}")
     finally:
         _clear_token(st)
+
+
+def _accept_portal_session(st, get_book) -> None:
+    """同一個分頁已在入口網站登入過，就直接帶入補捐助帳號。"""
+    try:
+        identity = st.session_state.get("portal_user")
+        if not identity or st.session_state.get("case_user") is not None:
+            return
+        acct = find_case_account(get_book().load(), identity)
+        if acct is not None:
+            st.session_state["case_user"] = acct
+    except Exception as exc:
+        print(f"[補捐助專區] 帶入入口網站登入沒有完成：{type(exc).__name__}")
 
 
 def show_notice(st) -> None:

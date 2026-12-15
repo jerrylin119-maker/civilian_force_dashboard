@@ -232,10 +232,33 @@ def _render_logged_in(user, secrets, compact=False):
     _render_jumps(user, secrets, compact)
 
 
+def unified_login_ready(secrets=None) -> bool:
+    secrets = load_portal_secrets() if secrets is None else secrets
+    return bool(pa.service_account_from_secrets(secrets) and pa.secret_text(secrets, pa.SECRET_ACCOUNT_SHEET))
+
+
+def unified_authenticate(account, password, secrets=None):
+    """用專長資料庫帳號密碼登入。回傳 (identity, 錯誤訊息)。入口網站與補捐助專區共用。"""
+    secrets = load_portal_secrets() if secrets is None else secrets
+    if not unified_login_ready(secrets):
+        return None, "帳號密碼登入尚未設定完成，請與業務科聯繫。"
+    if not str(account or "").strip() or not str(password or ""):
+        return None, "請輸入帳號與密碼"
+    scheme = pa.secret_text(secrets, pa.SECRET_HASH_SCHEME) or None
+    try:
+        rows = _read_tab(secrets, pa.secret_text(secrets, pa.SECRET_ACCOUNT_SHEET), pa.ACCOUNT_TAB)
+        identity, err = pa.authenticate(rows, account, password, scheme, _optional_unit_rows(secrets))
+    except pa.SheetFormatError:
+        return None, "帳號表欄位無法讀取，請與業務科聯繫。"
+    except Exception:
+        return None, "目前無法讀取帳號資料，請稍後再試或與業務科聯繫。"
+    if not identity:
+        return None, err or "帳號或密碼錯誤"
+    return identity, ""
+
+
 def _render_password_login(secrets, compact=False):
-    info = pa.service_account_from_secrets(secrets)
-    sheet_id = pa.secret_text(secrets, pa.SECRET_ACCOUNT_SHEET)
-    if not info or not sheet_id:
+    if not unified_login_ready(secrets):
         st.info("帳號密碼登入尚未設定完成。設定完成後，請使用義消專長資料庫的帳號與密碼。")
         return
     with st.form("portal_password_login"):
@@ -245,21 +268,9 @@ def _render_password_login(secrets, compact=False):
         submitted = st.form_submit_button("登入", type="primary")
     if not submitted:
         return
-    if not str(account or "").strip() or not str(password or ""):
-        st.error("請輸入帳號與密碼")
-        return
-    scheme = pa.secret_text(secrets, pa.SECRET_HASH_SCHEME) or None
-    try:
-        rows = _read_tab(secrets, sheet_id, pa.ACCOUNT_TAB)
-        identity, err = pa.authenticate(rows, account, password, scheme, _optional_unit_rows(secrets))
-    except pa.SheetFormatError:
-        st.error("帳號表欄位無法讀取，請與業務科聯繫。")
-        return
-    except Exception:
-        st.error("目前無法讀取帳號資料，請稍後再試或與業務科聯繫。")
-        return
+    identity, err = unified_authenticate(account, password, secrets)
     if not identity:
-        st.error(err or "帳號或密碼錯誤")
+        st.error(err)
         return
     st.session_state["portal_user"] = identity
     st.rerun()
