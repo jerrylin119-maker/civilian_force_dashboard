@@ -160,7 +160,7 @@ def _login_box(book):
     import subsidy_sso
 
     st.markdown("#### 🔐 登入")
-    st.caption("義消大隊、分隊：與義消專長資料庫、入口網站同一組帳號密碼。業務科室：用科室的 ttfd 帳號（例如緊急救護科 ttfd035）與補捐助密碼。")
+    st.caption("義消大隊、分隊：與義消專長資料庫、入口網站同一組帳號密碼。業務科室，以及利稻、泰源、都蘭、搜救犬分隊：用自己的 ttfd 帳號（例如緊急救護科 ttfd035）與補捐助密碼。")
     with st.form("case_login"):
         account = st.text_input("帳號", placeholder="例如 ttfd003")
         pw = st.text_input("密碼", type="password")

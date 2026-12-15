@@ -57,4 +57,7 @@ def test_subsidy_login_box_offers_unified_login_first():
 def test_section_ids_map_to_existing_section_accounts():
     assert ss.section_login_for_id(" TTFD035 ") == "緊急救護科"
     assert ss.section_login_for_id("ttfd003") == ""
-    assert set(ss.SECTION_IDS.values()) == set(ca.SECTIONS)
+    assert set(ca.SECTIONS) <= set(ss.SECTION_IDS.values())
+    assert ss.section_login_for_id("ttfd043") == "都蘭分隊"
+    known = {a["login"] for a in ca.default_accounts()}
+    assert set(ss.SECTION_IDS.values()) <= known
