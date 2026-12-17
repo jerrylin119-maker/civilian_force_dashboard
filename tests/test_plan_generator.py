@@ -87,23 +87,66 @@ class AllocationTests(unittest.TestCase):
         self.assertIn("二代健保補充保費全數由自籌款支應", titles)
         self.assertNotIn("二代健保補充保費不得使用補助款支應", titles)
 
-    def test_meal_cap_is_half_of_total_cost(self):
+    def test_meal_cap_is_half_of_subsidy_and_excess_is_self_funded(self):
+        # 補助 10,000：餐費＋紀念品最多用補助款核銷 5,000；編列 16,000，超過的列自籌，只提醒不擋。
         ctx = _ctx(items=[
             {"name": "便當", "kind": "餐費", "qty": 1, "price": 8000, "use": "用餐"},
             {"name": "紀念品", "kind": "紀念品", "qty": 1, "price": 8000, "use": "紀念"},
-            {"name": "場地", "kind": "一般", "qty": 1, "price": 4000, "use": "場地"},
+            {"name": "場地", "kind": "一般", "qty": 1, "price": 6000, "use": "場地"},
         ], subsidy=10000)
-        self.assertEqual(ctx.total, 20000)                        # 餐費＋紀念品 16,000 元，超過總經費 20,000 的一半
-        hit = _levels(pg.check_plan(ctx, today=TODAY), "餐費、宣導品及紀念品超過總經費 50%")
+        meal_paid = sum(i["subsidy"] for i in ctx.items if i["kind"] in ("餐費", "紀念品"))
+        self.assertEqual(meal_paid, 5000)                          # 補助金額的 50%
+        self.assertEqual(sum(i["subsidy"] for i in ctx.items), 10000)
+        self.assertEqual(ctx.items[2]["subsidy"], 5000)            # 剩下的補助款給其他項目
+        self.assertTrue(pg.meal_over_cap(ctx))
+        hit = _levels(pg.check_plan(ctx, today=TODAY), "超過部分列為自籌")
         self.assertEqual(len(hit), 1)
-        self.assertEqual(hit[0].level, pg.ERROR)
-        self.assertIn("至少 12,000 元", hit[0].suggestion)       # 2×16,000 − 20,000
+        self.assertEqual(hit[0].level, pg.WARN)
+        self.assertIn("超過的 11,000 元不能用補助款核銷", hit[0].detail)
+        self.assertFalse([f for f in pg.check_plan(ctx, today=TODAY) if f.level == pg.ERROR and "餐費" in f.title])
+        # 依比例本來就不超過一半時，分配方式不變
         ok = _ctx(items=[
             {"name": "便當", "kind": "餐費", "qty": 1, "price": 5000, "use": "用餐"},
             {"name": "場地", "kind": "一般", "qty": 1, "price": 10000, "use": "場地"},
+        ], subsidy=12000)
+        self.assertFalse(pg.meal_over_cap(ok))
+        self.assertEqual(ok.items[0]["subsidy"], 4000)              # 12,000 × 5,000／15,000
+        self.assertTrue(_levels(pg.check_plan(ok, today=TODAY), "餐費、宣導品及紀念品未超過補助金額 50%"))
+
+    def test_meal_cap_error_when_other_items_cannot_absorb_subsidy(self):
+        ctx = _ctx(items=[
+            {"name": "便當", "kind": "餐費", "qty": 1, "price": 8000, "use": "用餐"},
+            {"name": "場地", "kind": "一般", "qty": 1, "price": 1000, "use": "場地"},
+        ], subsidy=8000)
+        findings = pg.check_plan(ctx, today=TODAY)
+        hit = _levels(findings, "補助款分不完")
+        self.assertEqual(len(hit), 1)
+        self.assertEqual(hit[0].level, pg.ERROR)
+        self.assertIn("至少 3,000 元", hit[0].suggestion)           # 8,000 − 4,000 − 1,000
+        self.assertEqual(_levels(findings, "補助款無法依比例分配"), [])
+
+    def test_red_note_in_budget_outputs_only_when_over_cap(self):
+        import io
+        from docx import Document
+        from openpyxl import load_workbook
+        over = _ctx(items=[
+            {"name": "便當", "kind": "餐費", "qty": 1, "price": 8000, "use": "用餐"},
+            {"name": "場地", "kind": "一般", "qty": 1, "price": 6000, "use": "場地"},
         ], subsidy=10000)
-        self.assertEqual(_levels(pg.check_plan(ok, today=TODAY), "餐費、宣導品及紀念品超過總經費 50%"), [])
-        self.assertTrue(_levels(pg.check_plan(ok, today=TODAY), "餐費、宣導品及紀念品未超過總經費 50%"))
+        doc = Document(io.BytesIO(pg.build_docx(over)))
+        runs = [r for t in doc.tables for row in t.rows for c in row.cells for para in c.paragraphs for r in para.runs
+                if r.text == pg.MEAL_CAP_NOTE]
+        self.assertTrue(runs)
+        self.assertEqual(str(runs[0].font.color.rgb), "C00000")
+        wb = load_workbook(io.BytesIO(pg.build_xlsx(over)), rich_text=True)
+        texts = [str(c.value) for row in wb.worksheets[0].iter_rows() for c in row if c.value is not None]
+        self.assertTrue(any(pg.MEAL_CAP_NOTE in t for t in texts))
+        under = _ctx(items=[
+            {"name": "便當", "kind": "餐費", "qty": 1, "price": 3000, "use": "用餐"},
+            {"name": "場地", "kind": "一般", "qty": 1, "price": 9000, "use": "場地"},
+        ], subsidy=10000)
+        doc2 = Document(io.BytesIO(pg.build_docx(under)))
+        self.assertNotIn(pg.MEAL_CAP_NOTE, "".join(c.text for t in doc2.tables for row in t.rows for c in row.cells))
 
 
 class CourseTests(unittest.TestCase):
@@ -360,9 +403,9 @@ class ComplianceReportTests(unittest.TestCase):
         self.assertIn("注意要點「申請流程與發文單位」", late.rule)
         self.assertIn("屆時送局期限 2026-10-13，今日 2026-10-22 已逾 9 天", late.comparison)
 
-        meal = _levels(findings, "餐費、宣導品及紀念品超過總經費 50%")[0]
+        meal = _levels(findings, "補助款分不完")[0]
         self.assertEqual(meal.level, pg.ERROR)
-        self.assertIn("經費概算表「膳費」", meal.where)
+        self.assertIn("議員建議補助款", meal.where)
         self.assertIn("注意要點「經費比例上限（自籌款、餐費紀念品、雜支）」", meal.rule)
         self.assertIn("錯誤樣態「餐費及紀念品超過申請補助金額 50%", meal.rule)
         self.assertIn("上限", meal.comparison)
@@ -426,7 +469,7 @@ class AppLoaderTests(unittest.TestCase):
                 source_label="議員建議補助款",
             )
             self.assertEqual(items[0]["subsidy"], 1000)
-            self.assertEqual(loaded.MODULE_REVISION, 12)
+            self.assertEqual(loaded.MODULE_REVISION, 13)
         finally:
             import importlib
             importlib.reload(live)

@@ -42,7 +42,7 @@ class ActivityTypeTests(unittest.TestCase):
         self.assertIn("activity", pg.PLAN_TYPES)
         self.assertEqual(pg.PLAN_TYPES["training"]["audience_label"], "參訓對象")
         self.assertEqual(pg.PLAN_TYPES["activity"]["audience_label"], "參加對象")
-        self.assertEqual(pg.MODULE_REVISION, 12)
+        self.assertEqual(pg.MODULE_REVISION, 13)
 
     def test_activity_sections_use_activity_wording_and_skip_award(self):
         ctx = _activity(purpose="表彰績優人員", method="（一）績優表揚。\n（二）頒獎。")
@@ -712,6 +712,11 @@ class QuantityAndCaseNumberTests(unittest.TestCase):
         self.assertIn("案件編號：115-成-0001", pg.submission_markdown(ctx))
 
 
+def pg_case_keys():
+    import plan_cases
+    return plan_cases.CASE_KEYS
+
+
 class DeidentificationAndGiftTests(unittest.TestCase):
     def test_plan_type_labels_use_the_same_style(self):
         self.assertEqual([pg.PLAN_TYPES[k]["label"] for k in ("training", "activity", "equipment")],
@@ -751,29 +756,23 @@ class DeidentificationAndGiftTests(unittest.TestCase):
     def test_meal_and_gift_cap_summary(self):
         ctx = pg.case_context("study_tour", TODAY)
         sm = pg.meal_gift_summary(ctx)
-        self.assertAlmostEqual(sm["cap"], ctx.total * 0.5)                      # 以總經費的 50% 為上限
+        self.assertAlmostEqual(sm["cap"], ctx.subsidy * 0.5)                    # 以議員建議補助款的 50% 為上限
         self.assertAlmostEqual(sm["meal_total"], sum(i["total"] for i in ctx.items if i["kind"] == "餐費"))
         self.assertGreater(sm["gift_total"], 0)
         self.assertAlmostEqual(sm["used"], sm["meal_total"] + sm["gift_total"])
         self.assertAlmostEqual(sm["remaining"], sm["cap"] - sm["used"])
-        self.assertAlmostEqual(sm["headroom"], ctx.total - 2 * sm["used"])      # 再加 x 元，總經費也增加 x
-        # 驗證 headroom：再加這麼多餐費，剛好到上限
-        self.assertAlmostEqual((sm["used"] + sm["headroom"]) / (ctx.total + sm["headroom"]), 0.5)
-        self.assertEqual(sm["excess"], 0)
-        # 超過時：調降 excess 後剛好回到上限
-        over = pg.case_context("study_tour", TODAY)
-        for i in over.items:
-            if i["kind"] == "紀念品":
-                i["total"] += over.total
-        so = pg.meal_gift_summary(over)
-        self.assertLess(so["remaining"], 0)
-        self.assertGreater(so["excess"], 0)
-        self.assertAlmostEqual((so["used"] - so["excess"]) / (over.total - so["excess"]), 0.5)
-        # 補助款依比例分攤時，總經費 50% 的上限等同補助金額 50%
+        self.assertAlmostEqual(sm["excess"], max(sm["used"] - sm["cap"], 0))
+        self.assertAlmostEqual(sm["headroom"], max(sm["cap"] - sm["used"], 0))
+        # 不論編列多少，補助款支應這幾項的金額都不超過補助金額 50%，超過的列自籌
         self.assertLessEqual(sm["paid"], ctx.subsidy * 0.5 + 0.5)
+        for key in pg_case_keys():
+            c = pg.case_context(key, TODAY)
+            s = pg.meal_gift_summary(c)
+            self.assertLessEqual(s["paid"], c.subsidy * 0.5 + 0.5, key)
         empty = pg.case_context("honor", TODAY)
         empty.items = []
-        self.assertEqual(pg.meal_gift_summary(empty)["cap"], 0)
+        self.assertEqual(pg.meal_gift_summary(empty)["used"], 0)               # 沒有項目時畫面只顯示說明
+        self.assertEqual(pg.meal_gift_summary(empty)["excess"], 0)
 
 
 if __name__ == "__main__":

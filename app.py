@@ -42,7 +42,7 @@ if not all(hasattr(db, _n) for _n in ("ensure_compliance_data_initialized", "get
 
 # 與上面同一個原因：重新部署後 sys.modules 裡的 plan_generator 可能還是舊版，
 # normalize_items 沒有 subsidy 參數，計畫書產生器一載入就 TypeError。
-_PLAN_GENERATOR_REVISION = 12
+_PLAN_GENERATOR_REVISION = 13
 
 
 def load_plan_generator():
@@ -1854,7 +1854,7 @@ def _render_plan_generator_inner():
                        + "。請重新選擇。")
 
         st.markdown("**② 宣導品、紀念品**")
-        st.caption("宣導品、紀念品和餐費合計，補助款支應不能超過補助金額的 50%（看上方的上限提示）。"
+        st.caption("宣導品、紀念品和餐費合計，用補助款核銷的部分不能超過議員建議補助款的 50%，超過的部分列為自籌（看上方的提示）。"
                    "項目選「宣導品」或「紀念品」，在「內容」寫是什麼東西（例：環保餐具組），概算表會顯示成「宣導品（環保餐具組）」。"
                    "不可用「贈品」；有獎徵答才用「獎品」，請列在其他項目。")
         gift_in = gift_base.copy()
@@ -2071,20 +2071,19 @@ def _render_plan_generator_inner():
     if cap_box is not None:
         with cap_box:
             sm = pg.meal_gift_summary(ctx)
-            if sm["total"] <= 0:
-                st.info("填了概算項目後，這裡會顯示餐費、宣導品、紀念品的上限（總經費的 50%）與目前編列。")
+            if sm["used"] <= 0:
+                st.info("填了餐費、宣導品或紀念品後，這裡會顯示用補助款核銷的上限（議員建議補助款的 50%）與目前編列。")
             else:
-                used = sm["used"] / sm["cap"] if sm["cap"] else 0
-                head = (f"**餐費＋宣導品／紀念品 可編列上限：{sm['cap']:,.0f} 元**（總經費 {sm['total']:,.0f} 元 × 50%）｜"
+                head = (f"**餐費＋宣導品／紀念品 補助款核銷上限：{sm['cap']:,.0f} 元**（議員建議補助款 {sm['subsidy']:,.0f} 元 × 50%）｜"
                         f"目前編列：餐費 {sm['meal_total']:,.0f} 元＋宣導品／紀念品 {sm['gift_total']:,.0f} 元"
-                        f" = **{sm['used']:,.0f} 元**（上限的 {used:.0%}）")
-                if sm["remaining"] < -0.5:
-                    st.error(head + f"。**已超過 {-sm['remaining']:,.0f} 元**，請至少調降 {sm['excess']:,.0f} 元，"
-                             "或增加其他項目的經費。")
-                elif used > 0.9:
-                    st.warning(head + f"。再加 {sm['headroom']:,.0f} 元就到上限，核銷時單據稍有變動就可能超過。")
+                        f" = **{sm['used']:,.0f} 元**")
+                if sm["excess"] > 0.5:
+                    st.warning(head + f"。超過上限 {sm['excess']:,.0f} 元，**超過的部分列為自籌**，不能用補助款核銷；"
+                               "概算表這幾列的備註會以紅字註明。")
+                elif sm["headroom"] < 0.5:
+                    st.success(head + "。剛好在上限，再多編的餐費、宣導品、紀念品要列為自籌。")
                 else:
-                    st.success(head + f"。再加 {sm['headroom']:,.0f} 元的餐費或宣導品、紀念品才會到上限。")
+                    st.success(head + f"。在上限內，還可再編列 {sm['headroom']:,.0f} 元用補助款核銷。")
     with award_box:
         _award = pg.award_text(ctx)
         if award_basis == "none":

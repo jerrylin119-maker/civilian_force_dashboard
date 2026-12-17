@@ -26,7 +26,7 @@ from subsidy_check import (
 
 # app.py 用這個數字判斷記憶體裡的模組是不是舊版。Streamlit Cloud 重新部署時
 # 常常只重跑 app.py，sys.modules 仍留著上一版 plan_generator。
-MODULE_REVISION = 12
+MODULE_REVISION = 13
 
 PLAN_TYPES = {
     "training": {
@@ -347,26 +347,57 @@ def _eligible_for_subsidy(item):
     )
 
 
+def _split(items, amount):
+    """把 amount 依各項金額比例分給 items（整數元），最後一項吸收餘數。"""
+    base = sum(int(round(item["total"])) for item in items)
+    if not items or amount <= 0 or base <= 0:
+        return
+    running = 0
+    for item in items[:-1]:
+        share = (int(round(item["total"])) * amount) // base
+        item["subsidy"] = share
+        running += share
+    items[-1]["subsidy"] = amount - running
+
+
 def allocate_subsidy(items, subsidy):
     """依項目金額比例分配補助款（整數元）。最後一個可分配項目吸收餘數，使加總剛好等於補助金額。
 
     二代健保補充保費、數量或單價不是正數的項目不分配，全數視為自籌。
+    餐費、宣導品、紀念品合計最多分到補助金額的 50%（MEAL_SOUVENIR_RATIO）；照比例會超過時，
+    這幾項只分到補助金額的一半，超過的部分列為自籌，剩下的補助款依比例分給其他項目。
+    其他項目不夠分時，分到該項全額為止，加總會少於補助金額，由 check_plan 回報。
     """
     subsidy_int = max(0, int(round(_f(subsidy))))
     eligible = [item for item in items if _eligible_for_subsidy(item)]
-    base = sum(int(round(item["total"])) for item in eligible)
-    running = 0
     for item in items:
         item["subsidy"] = 0
-    if eligible and subsidy_int > 0 and base > 0:
-        for item in eligible[:-1]:
-            share = (int(round(item["total"])) * subsidy_int) // base
-            item["subsidy"] = share
-            running += share
-        eligible[-1]["subsidy"] = subsidy_int - running
+    meals = [i for i in eligible if i.get("kind") in MEAL_KINDS]
+    others = [i for i in eligible if i.get("kind") not in MEAL_KINDS]
+    base = sum(int(round(i["total"])) for i in eligible)
+    meal_base = sum(int(round(i["total"])) for i in meals)
+    meal_cap = int(subsidy_int * MEAL_SOUVENIR_RATIO)
+    if meals and base > 0 and meal_base * subsidy_int > meal_cap * base:
+        _split(meals, min(meal_cap, meal_base))
+        rest = subsidy_int - sum(i["subsidy"] for i in meals)
+        other_base = sum(int(round(i["total"])) for i in others)
+        _split(others, min(rest, other_base))
+    else:
+        _split(eligible, subsidy_int)
     for item in items:
         item["self"] = item["total"] - item["subsidy"]
     return items
+
+
+MEAL_CAP_NOTE = "（餐費、禮品、宣導品等核銷總金額不得超過補助總額之50%）"
+
+
+def meal_over_cap(ctx):
+    """餐費、宣導品、紀念品編列合計是否超過議員建議補助款的 50%（超過的部分列為自籌）。"""
+    if ctx.plan_type == "equipment":
+        return False
+    used = sum(i["total"] for i in ctx.items if i["kind"] in MEAL_KINDS)
+    return used > ctx.subsidy * MEAL_SOUVENIR_RATIO + 0.5
 
 
 @dataclass
@@ -545,7 +576,7 @@ RULE_COURSE = "注意要點「計畫書內容：課程表與敘獎」；錯誤�
 RULE_RATIO = "注意要點「經費比例上限（自籌款、餐費紀念品、雜支）」"
 RULE_SELF_FUND = RULE_RATIO + "；錯誤樣態「自籌款未達總經費 30%」"
 RULE_MEAL = (RULE_RATIO + "；錯誤樣態「餐費及紀念品超過申請補助金額 50%（或未分來源計算）」。"
-             "報計畫階段不指定哪些品項用補助款，先以總經費 50% 控管（補助款依比例分攤，等同補助金額 50%）")
+             "用補助款核銷的餐費、宣導品、紀念品不得超過議員建議補助款的 50%，超過的部分列為自籌")
 RULE_DEADLINE = "注意要點「申請流程與發文單位」；錯誤樣態「活動類案件未於活動 1 個月前送達局本部」"
 RULE_NHI = "注意要點「二代健保補充保費與概算表備註欄」；錯誤樣態「二代健保補充保費用補助款支應」"
 RULE_REMARK = "注意要點「二代健保補充保費與概算表備註欄」；錯誤樣態「概算表備註欄位不清楚」"
@@ -810,7 +841,12 @@ def check_plan(ctx, today=None):
             suggestion="請把數量與單價都改成大於 0，或刪除該列。",
         ))
     allocated = sum(i["subsidy"] for i in ctx.items)
-    if abs(allocated - sub) > 0.5:
+    # 餐費等最多分到補助款一半、其他項目又不夠分時，由第 6 項回報較清楚的原因，這裡不重複報錯。
+    _meal_short = (ctx.plan_type != "equipment" and meal_over_cap(ctx) and allocated + 0.5 < sub
+                   and any(i["kind"] in MEAL_KINDS for i in ctx.items))
+    if abs(allocated - sub) > 0.5 and _meal_short:
+        pass
+    elif abs(allocated - sub) > 0.5:
         if any(i["kind"] == NHI_KIND for i in ctx.items) and not any(_eligible_for_subsidy(i) for i in ctx.items):
             f.append(_issue(
                 ERROR, "補助款無法分配",
@@ -886,35 +922,44 @@ def check_plan(ctx, today=None):
     else:
         f.append(Finding(OK, "補助未超過 2 萬元，不適用 30% 自籌規定", ""))
 
-    # 6. 餐費＋宣導品＋紀念品 ≤ 總經費 50%
-    #    規定是「補助款支應的餐費、紀念品不超過補助金額 50%」。報計畫時不指定哪些品項用補助款（補助款依各項金額
-    #    比例分攤），所以先用總經費 50% 控管：合計不超過總經費一半，補助款支應的部分就一定不超過補助金額一半。
+    # 6. 餐費＋宣導品＋紀念品：用補助款核銷的部分 ≤ 議員建議補助金額 50%
+    #    規定精神是補助款不能大部分拿去吃喝、送禮。編列可以超過，超過的部分列為自籌
+    #    （allocate_subsidy 已讓這幾項最多分到補助款一半）。多個來源時每個來源分別這樣分配。
     meal_items = [i for i in ctx.items if i["kind"] in MEAL_KINDS]
     used = sum(i["total"] for i in meal_items)
-    if total > 0 and ctx.plan_type != "equipment":
-        cap = total * MEAL_SOUVENIR_RATIO
-        excess = max(2 * used - total, 0)
-        meal_where = _budget_where([i["name"] for i in meal_items]) if meal_items else "經費概算表"
-        if used > cap + 0.5:
+    if ctx.plan_type != "equipment" and meal_items:
+        meal_where = _budget_where([i["name"] for i in meal_items])
+        cap = sub * MEAL_SOUVENIR_RATIO
+        paid = sum(i["subsidy"] for i in meal_items)
+        other_base = sum(i["total"] for i in ctx.items if i["kind"] not in MEAL_KINDS and _eligible_for_subsidy(i))
+        if paid > cap + 0.5:
             f.append(_issue(
-                ERROR, "餐費、宣導品及紀念品超過總經費 50%",
-                f"合計 {money(used)} 元，上限 {money(cap)} 元（總經費 {money(total)} 元的 50%）。",
-                rule=RULE_MEAL,
-                where=meal_where,
-                comparison=f"餐費、宣導品、紀念品合計 {money(used)} 元，上限 {money(cap)} 元（總經費的 50%），已超過 {money(used - cap)} 元",
-                suggestion=f"請調降餐費、宣導品、紀念品至少 {money(excess)} 元，或增加其他項目的經費。",
+                ERROR, "補助款支應的餐費、宣導品及紀念品超過補助金額 50%",
+                f"補助款支應 {money(paid)} 元，上限 {money(cap)} 元（議員建議補助款 {money(sub)} 元的 50%）。",
+                rule=RULE_MEAL, where=meal_where,
+                comparison=f"補助款支應 {money(paid)} 元，上限 {money(cap)} 元",
+                suggestion="請調降餐費、宣導品、紀念品，或增加其他項目的經費。",
             ))
-        elif cap and used > cap * 0.9:
+        elif sub > 0 and used > cap + 0.5 and other_base + cap + 0.5 < sub:
             f.append(_issue(
-                WARN, "餐費、宣導品及紀念品已接近總經費 50% 上限",
-                f"合計 {money(used)} 元／上限 {money(cap)} 元，核銷時單據稍有變動就可能超過，建議預留空間。",
-                rule=RULE_MEAL,
-                where=meal_where,
-                comparison=f"合計 {money(used)} 元，上限 {money(cap)} 元（已超過上限的 90%）",
-                suggestion="建議再調降一些餐費、宣導品或紀念品，預留核銷時單據變動的空間。",
+                ERROR, "補助款分不完：餐費等最多只能用補助款的一半，其他項目不夠分",
+                f"補助金額 {money(sub)} 元，餐費、宣導品、紀念品最多分 {money(cap)} 元，"
+                f"其他項目合計只有 {money(other_base)} 元，還差 {money(sub - cap - other_base)} 元沒有項目可分。",
+                rule=RULE_MEAL, where="議員建議補助款",
+                comparison=f"其他項目 {money(other_base)} 元 ＋ 餐費等上限 {money(cap)} 元 ＜ 補助金額 {money(sub)} 元",
+                suggestion=f"請增加其他項目的經費至少 {money(sub - cap - other_base)} 元，或調降補助金額。",
+            ))
+        elif used > cap + 0.5:
+            f.append(_issue(
+                WARN, "餐費、宣導品及紀念品超過補助金額 50%，超過部分列為自籌",
+                f"編列 {money(used)} 元，補助款最多核銷 {money(cap)} 元（議員建議補助款 {money(sub)} 元的 50%），"
+                f"超過的 {money(used - cap)} 元不能用補助款核銷，須列為自籌，概算表備註會以紅字註明。",
+                rule=RULE_MEAL, where=meal_where,
+                comparison=f"編列 {money(used)} 元，補助款核銷上限 {money(cap)} 元，超過 {money(used - cap)} 元須列自籌",
+                suggestion="不用修改也可以送出。核銷時，這幾項用補助款報支的金額不能超過上限，其餘以自籌款支付。",
             ))
         else:
-            f.append(Finding(OK, "餐費、宣導品及紀念品未超過總經費 50%", f"合計 {money(used)} 元／上限 {money(cap)} 元。"))
+            f.append(Finding(OK, "餐費、宣導品及紀念品未超過補助金額 50%", f"編列 {money(used)} 元／上限 {money(cap)} 元。"))
 
     # 7. 雜支 5%
     misc_items = [i for i in ctx.items if i["kind"] == "雜支"]
@@ -1261,17 +1306,16 @@ def autofill_rows(rows, prev, people):
 
 
 def meal_gift_summary(ctx):
-    """餐費＋宣導品／紀念品的上限（總經費的 50%）與目前編列，給畫面上方的提示用。
+    """餐費＋宣導品／紀念品：用補助款核銷的上限（議員建議補助款的 50%）與目前編列，給畫面上方的提示用。
 
-    再加 x 元餐費或宣導品後，總經費也會增加 x，所以還能再加的金額是 總經費 − 2×已編列（不是上限差額）。"""
+    上限只看補助金額，增加餐費不會讓上限變大；超過的部分列為自籌（excess）。"""
     items = [i for i in ctx.items if i["kind"] in MEAL_KINDS]
     meal_total = sum(i["total"] for i in items if i["kind"] == "餐費")
     gift_total = sum(i["total"] for i in items if i["kind"] == "紀念品")
     used = meal_total + gift_total
-    total = ctx.total
-    cap = total * MEAL_SOUVENIR_RATIO
-    return {"total": total, "cap": cap, "meal_total": meal_total, "gift_total": gift_total, "used": used,
-            "remaining": cap - used, "headroom": max(total - 2 * used, 0), "excess": max(2 * used - total, 0),
+    cap = ctx.subsidy * MEAL_SOUVENIR_RATIO
+    return {"total": ctx.total, "cap": cap, "meal_total": meal_total, "gift_total": gift_total, "used": used,
+            "remaining": cap - used, "headroom": max(cap - used, 0), "excess": max(used - cap, 0),
             "subsidy": ctx.subsidy,
             "paid": sum(i["subsidy"] for i in items)}
 
@@ -2046,8 +2090,15 @@ def build_docx(ctx):
     rows = [[n + 1, it["name"], money(it["qty"]), it["unit"], money(it["price"]), money(it["total"]), it["remark"]]
             for n, it in enumerate(ctx.items)]
     rows.append(["", "合計", "", "", "", money(ctx.total), "單位：元"])
-    _table(doc, ["項次", "項目", "數量", "單位", "單價", "合計", "備註（用途及經費來源）"], rows,
-           [1.2, 3.0, 1.4, 1.2, 1.8, 2.0, 6.0], 11)
+    t = _table(doc, ["項次", "項目", "數量", "單位", "單價", "合計", "備註（用途及經費來源）"], rows,
+               [1.2, 3.0, 1.4, 1.2, 1.8, 2.0, 6.0], 11)
+    if meal_over_cap(ctx):
+        from docx.shared import RGBColor
+        for n, it in enumerate(ctx.items, 1):
+            if it["kind"] in MEAL_KINDS:
+                run = t.rows[n].cells[6].paragraphs[0].add_run(MEAL_CAP_NOTE)
+                _set_font(run, 11)
+                run.font.color.rgb = RGBColor(0xC0, 0x00, 0x00)
     _para(doc, budget_note(ctx), 12)
 
     roster = [r for r in ctx.roster if str(r.get("name") or "").strip()]
@@ -2161,8 +2212,15 @@ def build_xlsx(ctx):
         cell.alignment = Alignment(horizontal="center")
         cell.border = border
     r = 3
+    over_cap = meal_over_cap(ctx)
     for n, it in enumerate(ctx.items, 1):
-        vals = [n, it["name"], it["qty"], it["unit"], it["price"], f"=C{r}*E{r}", it["remark"]]
+        remark = it["remark"]
+        if over_cap and it["kind"] in MEAL_KINDS:
+            from openpyxl.cell.rich_text import CellRichText, TextBlock
+            from openpyxl.cell.text import InlineFont
+            remark = CellRichText(*( [remark] if remark else []),
+                                  TextBlock(InlineFont(rFont="標楷體", color="C00000"), MEAL_CAP_NOTE))
+        vals = [n, it["name"], it["qty"], it["unit"], it["price"], f"=C{r}*E{r}", remark]
         for c, v in enumerate(vals, 1):
             cell = ws.cell(row=r, column=c, value=v)
             cell.font = Font(name="標楷體")
