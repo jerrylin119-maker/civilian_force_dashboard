@@ -82,12 +82,12 @@ class SsoTokenTests(unittest.TestCase):
         self.assertEqual(sso.append_sso("https://ttfd-volunteer.streamlit.app/", "aaa.bbb"),
                          "https://ttfd-volunteer.streamlit.app/?sso=aaa.bbb")
 
-    def test_fresh_tokens_differ_and_live_180_seconds(self):
+    def test_fresh_tokens_differ_and_live_15_minutes(self):
         a = sso.sign_token("secret", self._user(), now=5_000)
         b = sso.sign_token("secret", self._user(), now=5_000)
         self.assertNotEqual(a, b)
         claims = sso.verify_token("secret", a, now=5_000)
-        self.assertEqual(claims["exp"], 5_000 + 180)
+        self.assertEqual(claims["exp"], 5_000 + 900)
 
 
 if __name__ == "__main__":

@@ -164,7 +164,7 @@ def _render_jumps(user, secrets, compact=False):
     secret = pa.secret_text(secrets, pa.SECRET_SSO)
     training = pa.secret_text(secrets, pa.SECRET_TRAINING_URL)
     st.markdown("#### 進入其他系統")
-    st.caption("按下按鈕會另開分頁，並帶入剛剛的登入狀態。連結大約 3 分鐘內有效，請直接點，不要把網址轉傳給別人。若打不開，回到這一頁再按一次。")
+    st.caption("按下按鈕會另開分頁，並帶入剛剛的登入狀態。連結大約 15 分鐘內有效，請直接點，不要把網址轉傳給別人。若打不開，回到這一頁再按一次。")
     if not secret:
         st.info(_MISSING_SSO_NOTE)
     links = pa.build_jump_links(user, secret, training)
