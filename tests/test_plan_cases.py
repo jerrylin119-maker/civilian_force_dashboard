@@ -42,7 +42,7 @@ class ActivityTypeTests(unittest.TestCase):
         self.assertIn("activity", pg.PLAN_TYPES)
         self.assertEqual(pg.PLAN_TYPES["training"]["audience_label"], "參訓對象")
         self.assertEqual(pg.PLAN_TYPES["activity"]["audience_label"], "參加對象")
-        self.assertEqual(pg.MODULE_REVISION, 13)
+        self.assertEqual(pg.MODULE_REVISION, 14)
 
     def test_activity_sections_use_activity_wording_and_skip_award(self):
         ctx = _activity(purpose="表彰績優人員", method="（一）績優表揚。\n（二）頒獎。")
@@ -257,27 +257,28 @@ class HistoricalCaseTests(unittest.TestCase):
         self.assertEqual(len(pg.case_inputs("honor", TODAY)["items"]), 8)
 
     def test_submission_form_same_wording_for_activity_and_training(self):
-        """申請陳報單句型相同：案由檢陳計畫名稱，內容不編號、不含檢陳附件，預設不敘獎。"""
+        """申請陳報單比照 115 年大豐分隊：主旨「…陳請核示。」，陳報內容一～四點，預設不敘獎。"""
         for key in CASE_KEYS:
             ctx = pg.case_context(key, TODAY)
             subject = pg.submission_subject(ctx)
             body = pg.submission_body(ctx)
             joined = "".join(body)
-            self.assertTrue(subject.startswith("檢陳"), key)
-            self.assertTrue(subject.endswith("，請鑒核。"), key)
-            self.assertIn(f"辦理「{ctx.title2}」", subject, key)
-            self.assertNotIn("乙案", subject, key)
-            self.assertIn(f"辦理「{ctx.title2}」", body[0], key)
-            if ctx.start and ctx.end:
-                self.assertIn("爰訂於", body[0], key)
-                self.assertIn(ctx.date_text, body[0], key)
-            if ctx.plan_type != "equipment" and not ctx.background.strip():
-                self.assertIn(ctx.place.strip(), body[0], key)
-            self.assertIn("本案總經費計新臺幣", body[1], key)
-            self.assertIn(f"新臺幣{pg.wan_yuan(ctx.total)}", body[1], key)
-            self.assertIn("建請鈞長同意辦理", body[1], key)
-            self.assertNotIn("檢陳相關資料", joined, key)
-            self.assertNotIn("一、", body[0], key)
+            self.assertTrue(subject.startswith("有關本局辦理"), key)
+            self.assertTrue(subject.endswith("，陳請核示。"), key)
+            self.assertIn(f"「{ctx.year}年度", subject, key)
+            self.assertEqual([line[:2] for line in body], ["一、", "二、", "三、", "四、"], key)
+            if ctx.plan_type == "equipment":
+                self.assertTrue(body[0].endswith("爰提報本需求案。"), key)
+                self.assertIn(f"經費合計約新台幣{int(ctx.total):,}元整", body[1], key)
+            else:
+                self.assertTrue(body[0].endswith(f"辦理{ctx.activity}。"), key)
+                if ctx.start and ctx.end:
+                    self.assertIn(ctx.date_text, body[0], key)
+                self.assertIn(f"辦理本案所需經費計約新台幣{int(ctx.total):,}元整", body[1], key)
+            self.assertIn("擬由", body[1], key)
+            self.assertTrue(body[2].startswith("三、檢陳臺東縣消防局辦理「"), key)
+            self.assertTrue(body[2].endswith("等資料各1份。"), key)
+            self.assertTrue(body[3].startswith("四、陳核後移請業務單位"), key)
             self.assertNotIn("嘉獎", joined, key)
             self.assertNotIn("人事室", pg.meet_text(ctx), key)
             self.assertGreater(len(pg.build_submission_docx(ctx)), 2000, key)
@@ -285,19 +286,18 @@ class HistoricalCaseTests(unittest.TestCase):
     def test_submission_form_without_self_fund_omits_rest_clause(self):
         ctx = pg.case_context("env_study", TODAY)
         self.assertLess(ctx.self_fund, 0.5)
-        self.assertNotIn("其餘", "".join(pg.submission_body(ctx)))
+        self.assertNotIn("餘不足經費自籌", "".join(pg.submission_body(ctx)))
         self.assertNotIn("不足部分", pg.fund_text(ctx))
         ctx = pg.case_context("honor", TODAY)
-        self.assertIn("其餘新臺幣", "".join(pg.submission_body(ctx)))
-        self.assertIn(f"由{ctx.unit.strip()}自籌", pg.submission_body(ctx)[1])
-        self.assertNotIn("自籌款支應", pg.submission_body(ctx)[1])
+        self.assertIn("，餘不足經費自籌（詳經費概算表）。", pg.submission_body(ctx)[1])
 
     def test_training_submission_lists_safety_checklist_and_default_meet(self):
         ctx = pg.case_context("rehab_bls", TODAY)
-        self.assertIn("訓練安全計畫與檢核表1份", pg.submission_attachments(ctx))
-        self.assertNotIn("檢陳", "".join(pg.submission_body(ctx)))
-        self.assertIn("爰訂於" + ctx.date_text + "8時至18時辦理", pg.submission_body(ctx)[0])
-        self.assertEqual(pg.meet_text(ctx), "災害搶救科、綜合企劃及安全衛生科、民力運用及訓練科、會計室")
+        body = pg.submission_body(ctx)
+        self.assertIn("課程表、人員名冊、臺東縣議員建議補助活動類案件建議表及臺東縣消防局訓練安全計畫與檢核表等資料各1份。",
+                      body[2])
+        self.assertIn("於" + ctx.date_text, body[0])
+        self.assertEqual(pg.meet_text(ctx), "民力運用及訓練科、會計室")
 
 
 class MultiSourceAndEquipmentTests(unittest.TestCase):
@@ -331,16 +331,10 @@ class MultiSourceAndEquipmentTests(unittest.TestCase):
         self.assertIn("林議員建議縣府補助新臺幣參萬元整", fund)
         self.assertIn("卑南鄉公所陳代表建議卑南鄉公所補助新臺幣貳萬元整", fund)
         body = pg.submission_body(ctx)
-        self.assertIn("由本縣林議員補助本局辦理", body[1])
-        self.assertIn("計新臺幣3萬元", body[1])
-        self.assertIn("。由卑南鄉公所補助本局辦理", body[1])
-        self.assertIn("計新臺幣2萬元", body[1])
-        self.assertLess(body[1].find("林議員"), body[1].find("卑南鄉公所"))
-        self.assertIn("臺東縣議員建議補助活動類案件建議表1份", pg.submission_attachments(ctx))
-        self.assertIn("卑南鄉代表建議補助活動類案件建議表1份", pg.submission_attachments(ctx))
-        self.assertNotIn("檢陳相關資料", "".join(body))
-        self.assertTrue(pg.submission_subject(ctx).startswith("檢陳"))
-        self.assertTrue(pg.submission_subject(ctx).endswith("，請鑒核。"))
+        self.assertIn("擬由本縣林議員建議縣府補助經費新台幣30,000元整及卑南鄉公所陳代表建議卑南鄉公所補助新台幣20,000元整", body[1])
+        self.assertIn("臺東縣議員建議補助活動類案件建議表、115年卑南鄉代表建議補助活動、工程或設備類案件建議表及"
+                      "臺東縣消防局訓練安全計畫與檢核表等資料各1份。", body[2])
+        self.assertTrue(pg.submission_subject(ctx).endswith("，陳請核示。"))
 
     def test_single_source_keeps_old_wording(self):
         ctx = pg.case_context("honor", TODAY)
@@ -360,12 +354,11 @@ class MultiSourceAndEquipmentTests(unittest.TestCase):
     def test_awards_add_clause_and_personnel_office(self):
         ctx = self._mixed()
         body = pg.submission_body(ctx)
-        self.assertEqual(len(body), 3)
-        self.assertTrue(body[2].startswith("為激勵案內辛勞人員"))
-        self.assertIn("大隊督辦人員2名嘉獎1次", body[2])
-        self.assertIn("分隊承辦人員1名嘉獎2次", body[2])
-        self.assertNotIn("四、獎懲", body[2])
-        self.assertIn("人事室", pg.meet_text(ctx))
+        self.assertTrue(body[3].startswith("四、本案辦理完竣相關出力人員依本局「消防專業人員獎懲標準表」規定辦理獎懲作業。"))
+        self.assertIn("（一）大隊督辦人員2名：嘉獎1次。", body)
+        self.assertIn("（二）分隊承辦人員1名：嘉獎2次。", body)
+        self.assertTrue(body[-1].startswith("五、陳核後"))
+        self.assertTrue(pg.meet_text(ctx).endswith("人事室"))
         self.assertNotIn("嘉獎", pg.markdown_preview(ctx))
         self.assertEqual(pg.normalize_awards([{"role": "", "count": 1, "times": 1}, {"role": "x", "count": 0, "times": 1}]), [])
 
@@ -382,12 +375,10 @@ class MultiSourceAndEquipmentTests(unittest.TestCase):
         self.assertNotIn("餐費、宣導品及紀念品未超過總經費 50%", titles)
         self.assertNotIn("沒有課程表", titles)
         body = pg.submission_body(ctx)
-        self.assertNotIn("估價單", "".join(body))
-        self.assertNotIn("檢陳", "".join(body))
-        self.assertIn("估價單2份", pg.submission_attachments(ctx))
-        self.assertIn("審核表1份", pg.submission_attachments(ctx))
-        self.assertIn("臺東縣議員建議補助設備類案件建議表1份", pg.submission_attachments(ctx))
-        self.assertEqual(pg.meet_text(ctx), "災害搶救科")
+        self.assertIn("辦理本案所需行動冰箱1台、移動式發電機1台", body[1])
+        self.assertTrue(body[1].endswith("（詳建議表）。"))
+        self.assertIn("經費概算表、估價單、設備類案件申請審核表及臺東縣議員建議補助工程或設備類案件建議表等資料各1份。", body[2])
+        self.assertEqual(pg.meet_text(ctx), "民力運用及訓練科、綜合企劃暨安全衛生科、會計室")
 
     def test_equipment_allows_equipment_kind_but_activity_still_rejects_it(self):
         ctx = pg.case_context("equip_rescue", TODAY)
@@ -432,46 +423,45 @@ class SubmissionFormatTests(unittest.TestCase):
         return ctx
 
     def test_matches_real_sample_sentences(self):
+        """對照 115 年大豐分隊設備類陳報單的句型與版面。"""
         from docx import Document
         ctx = self._equip()
         self.assertEqual(pg.org_title(ctx), "臺東縣消防局臺東大隊臺東分隊")
-        self.assertEqual(pg.submission_subject(ctx),
-                         "檢陳臺東分隊所屬義消分隊辦理「115年度購置救災設備及後勤照護設備計畫」，請鑒核。")
+        self.assertEqual(pg.submission_subject(ctx), "有關本局辦理「115年度臺東消防分隊購置救災設備及後勤照護設備」案，陳請核示。")
         body = pg.submission_body(ctx)
-        self.assertTrue(body[0].endswith("爰訂於115年12月11日辦理「115年度購置救災設備及後勤照護設備計畫」。"))
-        self.assertNotIn("時至", body[0])
-        self.assertEqual(body[1], "本案總經費計新臺幣9萬7,423元，由本縣陳議員志峰補助本局辦理臺東義消分隊"
-                                  "「115年度購置救災設備及後勤照護設備計畫」，計新臺幣9萬7,423元；建請鈞長同意辦理。")
-        self.assertEqual(len(body), 3)
-        self.assertEqual(body[2], "為激勵案內辛勞人員，籌劃本案各項相關行政事宜，俟全案完備結案後，"
-                                  "依本局消防專業人員獎懲標準表，擬予以爭取建議補助款總額度達五萬元至十萬元以下者"
-                                  "單位主管及承辦人嘉獎1次；協辦人員(至多2名)嘉獎1次。")
-        self.assertEqual(pg.meet_text(ctx), "災害搶救科、人事室")
-        self.assertEqual(pg.submission_signoff_units(ctx), ("臺東消防分隊", "臺東消防大隊"))
+        self.assertTrue(body[0].startswith("一、為"))
+        self.assertTrue(body[0].endswith("擬購置救災設備及後勤照護設備，爰提報本需求案。"))
+        self.assertIn("經費合計約新台幣97,423元整，擬由本縣陳議員志峰建議縣府補助經費新台幣97,423元整（詳建議表）。", body[1])
+        self.assertTrue(body[2].startswith("三、檢陳臺東縣消防局辦理「115年度臺東消防分隊購置救災設備及後勤照護設備」計畫、經費概算表"))
+        self.assertEqual(body[3], "四、本案辦理完竣相關出力人員依本局「消防專業人員獎懲標準表」規定辦理獎懲作業。")
+        self.assertEqual(body[4:7], ["（一）單位主管1名：嘉獎1次。", "（二）承辦人員1名：嘉獎1次。", "（三）協辦人員2名：嘉獎1次。"])
+        self.assertEqual(body[7], "五、陳核後移請業務單位依規定程序辦理後續建議表用印暨發文報府彙核等相關事宜。")
+        self.assertEqual(pg.meet_text(ctx), "民力運用及訓練科、綜合企劃暨安全衛生科、會計室、人事室")
         raw = pg.build_submission_docx(ctx)
-        self.assertGreater(len(raw), 2000)
         doc = Document(io.BytesIO(raw))
-        text = "\n".join(p.text for p in doc.paragraphs)
-        text += "\n" + "\n".join(cell.text for table in doc.tables for row in table.rows for cell in row.cells)
-        self.assertIn("臺東縣消防局臺東大隊臺東分隊陳報單", text)
-        self.assertNotIn("臺東縣消防局臺東大隊臺東分隊 陳報單", text)
+        sec = doc.sections[0]
+        self.assertAlmostEqual(sec.page_width.cm, 21.0, places=1)       # A4
+        self.assertAlmostEqual(sec.left_margin.cm, 2.2, places=1)
+        self.assertEqual(len(doc.tables), 1)
+        t = doc.tables[0]
+        self.assertEqual((len(t.rows), len(t.columns)), (6, 7))
+        cells = [c.text for row in t.rows for c in row.cells]
+        text = "\n".join(cells)
+        self.assertIn("臺東縣消防局臺東大隊臺東分隊陳報單", cells[0])
         self.assertRegex(text, r"中華民國\d{3}年\d{2}月\d{2}日")
         self.assertIn(pg.SUBMISSION_DOC_NO, text)
-        self.assertIn("承辦人員", text)
-        self.assertIn("單位主管", text)
-        self.assertIn("大隊主管", text)
-        self.assertIn("臺東消防分隊", text)
-        self.assertIn("臺東消防大隊", text)
-        self.assertNotIn("三、檢陳", text)
-        self.assertNotIn("四、獎懲", text)
+        self.assertEqual(t.rows[2].cells[0].text, "主旨")
+        self.assertEqual(t.rows[3].cells[0].text, "陳\n報\n內\n容")
+        self.assertIn("敬會　民力運用及訓練科　綜合企劃暨安全衛生科　會計室　人事室", t.rows[3].cells[1].text)
+        self.assertEqual(t.rows[4].cells[0].text, "敬陳\n　　局長")
+        self.assertEqual([c.text for c in t.rows[5].cells], ["承辦人", "承辦人", "", "分隊長", "", "大隊長", ""])
 
     def test_battalion_account_header_and_wording(self):
         ctx = self._equip()
         ctx.org_unit = ""
         self.assertEqual(pg.org_title(ctx), "臺東縣消防局臺東大隊")
-        self.assertEqual(pg.submission_subject(ctx),
-                         "檢陳臺東大隊所屬義消分隊辦理「115年度購置救災設備及後勤照護設備計畫」，請鑒核。")
-        self.assertEqual(pg.submission_signoff_units(ctx), ("○○消防分隊", "臺東消防大隊"))
+        self.assertEqual(pg.submission_subject(ctx), "有關本局辦理「115年度臺東義消分隊購置救災設備及後勤照護設備」案，陳請核示。")
+        self.assertEqual(pg.submission_signoff_labels(ctx), ["承辦人", "單位主管", "大隊長"])
         ctx.org_battalion = ""
         self.assertEqual(pg.org_title(ctx), "臺東縣消防局○○大隊○○分隊")
 
@@ -510,24 +500,29 @@ class SubmissionFormatTests(unittest.TestCase):
         ctx.award_basis = "amount"
         self.assertIn("達十萬元至三十萬元以下者", pg.award_text(ctx))
         self.assertIn("人事室", pg.meet_text(ctx))
-        self.assertTrue(pg.submission_body(ctx)[-1].startswith("為激勵案內辛勞人員"))
-        ctx.award_basis = "days"
+        body = pg.submission_body(ctx)
+        self.assertIn("（一）單位主管1名：嘉獎2次。", body)
+        self.assertIn("（二）承辦人員1名：嘉獎2次。", body)
+        self.assertIn("（三）協辦人員2名：嘉獎2次。", body)
+        ctx.award_basis = "days"                                     # 參考資料：1 日，主管 1、承辦 2、協辦 1
         self.assertIn("在一日內者", pg.award_text(ctx))
+        self.assertEqual(pg.award_breakdown(ctx), [("單位主管", 1, "嘉獎", 1), ("承辦人員", 1, "嘉獎", 2),
+                                                   ("協辦人員", 2, "嘉獎", 1)])
         ctx.award_basis = "none"
         self.assertEqual(pg.award_text(ctx), "")
-        self.assertEqual(len(pg.submission_body(ctx)), 2)
+        self.assertEqual(len(pg.submission_body(ctx)), 4)
 
     def test_equipment_has_no_day_based_award(self):
         ctx = self._equip()
         ctx.award_basis = "days"
         self.assertEqual(pg.award_text(ctx), "")
 
-    def test_self_fund_wording_uses_wan_yuan(self):
+    def test_self_fund_wording_uses_yuan_zheng(self):
         ctx = pg.case_context("honor", TODAY)
         text = pg.submission_body(ctx)[1]
-        self.assertIn(f"新臺幣{pg.wan_yuan(ctx.total)}", text)
-        self.assertIn(f"其餘新臺幣{pg.wan_yuan(ctx.self_fund)}由{ctx.unit.strip()}自籌", text)
-        self.assertNotIn("元整", text.split("\n")[0])
+        self.assertIn(f"新台幣{int(ctx.total):,}元整", text)
+        self.assertIn("建議縣府補助經費新台幣240,000元整", text)
+        self.assertNotIn("萬", text.split("。")[0])
 
 
 class QuantityAndCaseNumberTests(unittest.TestCase):

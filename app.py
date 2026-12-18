@@ -42,7 +42,7 @@ if not all(hasattr(db, _n) for _n in ("ensure_compliance_data_initialized", "get
 
 # 與上面同一個原因：重新部署後 sys.modules 裡的 plan_generator 可能還是舊版，
 # normalize_items 沒有 subsidy 參數，計畫書產生器一載入就 TypeError。
-_PLAN_GENERATOR_REVISION = 13
+_PLAN_GENERATOR_REVISION = 14
 
 
 def load_plan_generator():
@@ -2217,7 +2217,7 @@ def _render_plan_generator_inner():
         st.caption(pg.budget_note(ctx))
     with st.expander("展開陳報單預覽（送計畫時附上）", expanded=False):
         st.markdown(pg.submission_markdown(ctx))
-        st.caption("申請陳報單比照關山分隊：案由、緣由、經費、敘獎三段，不另列檢陳附件。"
+        st.caption("申請陳報單比照115年大豐分隊格式：主旨、陳報內容（緣由、經費、檢陳資料、獎懲、陳核後辦理）、敬會。"
                    "列印日期已帶入今天，字號請分隊自行填寫。"
                    + pg.issuing_note(ctx)
                    + ("設備類須另附廠商估價單與縣政府設備類審核表；核銷時另附財產增加單。" if is_equip else ""))

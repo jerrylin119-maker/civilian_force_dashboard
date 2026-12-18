@@ -26,7 +26,7 @@ from subsidy_check import (
 
 # app.py 用這個數字判斷記憶體裡的模組是不是舊版。Streamlit Cloud 重新部署時
 # 常常只重跑 app.py，sys.modules 仍留著上一版 plan_generator。
-MODULE_REVISION = 13
+MODULE_REVISION = 14
 
 PLAN_TYPES = {
     "training": {
@@ -1627,7 +1627,7 @@ def markdown_preview(ctx):
 # 核銷陳報單不在這裡產生。
 _COMPOUND_SURNAMES = ("歐陽", "司馬", "諸葛", "上官", "夏侯", "皇甫", "慕容", "東方", "南宮", "公孫", "尉遲",
                       "長孫", "司徒", "澹台", "令狐", "鍾離", "宇文")
-SUBMISSION_DOC_NO = "消○分字第　　號"
+SUBMISSION_DOC_NO = "消○○字第　　　號"
 _AWARD_LEAD = "為激勵案內辛勞人員，籌劃本案各項相關行政事宜，俟全案完備結案後，依本局消防專業人員獎懲標準表，擬予以"
 _TIME_SPAN = re.compile(
     r"(\d{1,2})\s*[:：]\s*(\d{2})\s*[－\-—–~～至到]+\s*(\d{1,2})\s*[:：]\s*(\d{2})")
@@ -1732,9 +1732,19 @@ def submission_signoff_units(ctx):
     return _fire_org_name(ctx.org_unit, "分隊"), _fire_org_name(ctx.org_battalion, "大隊")
 
 
+def _plan_core(ctx):
+    """「115年度山域搶救專業訓練活動」：年度＋活動名稱，不含「計畫」。"""
+    return f"{ctx.year}年度{ctx.activity}" if ctx.activity else f"{ctx.year}年度"
+
+
 def submission_subject(ctx):
-    """案由：檢陳○○分隊所屬義消分隊辦理「計畫名稱」，請鑒核。"""
-    return f"檢陳{_filing_unit(ctx)}所屬義消分隊辦理「{ctx.title2}」，請鑒核。"
+    """主旨（比照 115 年大豐分隊陳報單）。
+    活動、訓練類：有關本局辦理○○分隊所屬義消分隊「115年度○○活動」計畫案，陳請核示。
+    設備類：有關本局辦理「115年度○○消防分隊購置○○」案，陳請核示。"""
+    if ctx.plan_type == "equipment":
+        unit = _fire_org_name(ctx.org_unit, "分隊") if _tw(ctx.org_unit) else (ctx.unit.strip() or "○○分隊")
+        return f"有關本局辦理「{ctx.year}年度{unit}{ctx.activity}」案，陳請核示。"
+    return f"有關本局辦理{_filing_unit(ctx)}所屬義消分隊「{_plan_core(ctx)}」計畫案，陳請核示。"
 
 
 def _source_name(src):
@@ -1883,19 +1893,14 @@ def award_text(ctx):
 
 
 def default_meet(ctx):
-    """敬會單位的預設值（可在畫面修改）。有敘獎時加會人事室。"""
-    units = []
+    """敬會單位的預設值（可在畫面修改），比照 115 年大豐分隊陳報單：
+    活動、訓練類：民力運用及訓練科、會計室；設備類多會綜合企劃暨安全衛生科。有獎懲時最後加會人事室。"""
+    units = ["民力運用及訓練科"]
     if ctx.plan_type == "equipment":
-        units.append("災害搶救科")
-        if award_text(ctx):
-            units.append("人事室")
-        return "、".join(units)
-    if ctx.plan_type == "training":
-        units += ["災害搶救科", "綜合企劃及安全衛生科"]
-    units.append("民力運用及訓練科")
-    if award_text(ctx):
-        units.append("人事室")
+        units.append("綜合企劃暨安全衛生科")
     units.append("會計室")
+    if award_breakdown(ctx):
+        units.append("人事室")
     return "、".join(units)
 
 
@@ -1959,30 +1964,222 @@ def _reason_paragraph(ctx):
     return f"{reason}，辦理{plan}。"
 
 
-def submission_body(ctx):
-    """陳報內容：緣由、經費，有敘獎再加一段。不編號，也不列檢陳附件。"""
-    out = [_reason_paragraph(ctx), _fund_sentence(ctx)]
-    award = award_text(ctx)
+def _yuan_zheng(n):
+    """陳報單金額：新台幣20,160元整。"""
+    return f"新台幣{int(round(float(n or 0))):,}元整"
+
+
+def _person_call(names, title):
+    """姓＋職稱＋名：黃治維 → 黃議員治維；陳孟伸 → 陳代表孟伸；多位用「、」。"""
+    raw = str(names or "").strip()
+    out = []
+    for part in re.split(r"[、,，;；/]+", raw):
+        part = re.sub(rf"\s*{title}\s*$", "", part).strip()
+        if not part:
+            continue
+        if re.fullmatch(r"[一-鿿]{2,4}", part):
+            n = 2 if (len(part) >= 3 and part[:2] in _COMPOUND_SURNAMES) else 1
+            out.append(f"{part[:n]}{title}{part[n:]}")
+        else:
+            out.append(part + title)
+    return "、".join(out) or f"ＯＯ{title}"
+
+
+def _source_clause(src):
+    """一筆補助來源：本縣黃議員治維建議縣府補助經費新台幣20,000元整；
+    臺東市公所陳代表孟伸建議臺東市公所補助新台幣30,000元整。"""
+    if src["kind"] == "rep":
+        town = _township_name(src)
+        return f"{town}{_person_call(src['names'], '代表')}建議{town}補助{_yuan_zheng(src['amount'])}"
+    return f"本縣{_person_call(src['names'], '議員')}建議縣府補助經費{_yuan_zheng(src['amount'])}"
+
+
+def _filer_self(ctx):
+    return "本分隊" if _tw(ctx.org_unit) or not _tw(ctx.org_battalion) else "本大隊"
+
+
+def _submission_reason(ctx):
+    """一、緣由。活動：本分隊為…，於（日期）（地點）辦理○○活動。設備：為…，擬購置○○，爰提報本需求案。"""
+    text = (ctx.background.strip() or str(getattr(ctx, "purpose", "") or "").strip())
+    text = re.sub(r"[，,]?\s*(特訂定本計畫|特訂定本計劃|特擬定本計畫|爰訂定本計畫)[。.]?$", "", text).rstrip("。．. ")
+    if ctx.plan_type == "equipment":
+        reason = text or f"為{_equipment_reason(ctx)}"
+        if not reason.startswith("為"):
+            reason = "為" + reason
+        return f"{reason}，擬{ctx.activity}，爰提報本需求案。"
+    lead = _filer_self(ctx)
+    if text:
+        reason = lead + (text if text.startswith("為") else "為" + text)
+    else:
+        reason = f"{lead}為辦理{ctx.activity}"
+    when = ctx.date_text if ctx.start and ctx.end else ""
+    place = ctx.place.strip()
+    return f"{reason}，於{when}{place}辦理{ctx.activity}。" if (when or place) else f"{reason}，辦理{ctx.activity}。"
+
+
+def _submission_fund(ctx):
+    """二、經費。活動：辦理本案所需經費計約新台幣○元整，擬由…，餘不足經費自籌（詳經費概算表）。
+    設備：辦理本案所需（品項數量），經費合計約新台幣○元整，擬由…（詳建議表）。"""
+    clauses = "及".join(_source_clause(s) for s in ctx.sources if s["amount"] > 0)
+    if ctx.plan_type == "equipment":
+        things = "、".join(f"{i['name']}{_qty_text(i['qty'])}{i['unit']}" for i in ctx.items)
+        head = f"辦理本案所需{things}，經費合計約{_yuan_zheng(ctx.total)}" if things else f"辦理本案所需經費合計約{_yuan_zheng(ctx.total)}"
+        tail = "（詳建議表）"
+    else:
+        head = f"辦理本案所需經費計約{_yuan_zheng(ctx.total)}"
+        tail = "（詳經費概算表）"
+    text = head
+    if clauses:
+        text += f"，擬由{clauses}"
+    if ctx.self_fund >= 0.5:
+        text += "，餘不足經費自籌"
+    text += tail + "。"
+    basis = str(getattr(ctx, "procurement_basis", "") or "").strip()
+    if basis:
+        text += basis
+    return text
+
+
+def _qty_text(q):
+    q = float(q or 0)
+    return str(int(q)) if q.is_integer() else f"{q:g}"
+
+
+def submission_attachment_names(ctx):
+    """三、檢陳的資料名稱（不含份數，最後統一寫「等資料各1份」）。"""
+    kind = "工程或設備" if ctx.plan_type == "equipment" else "活動"
+    if ctx.plan_type == "equipment":
+        unit = _fire_org_name(ctx.org_unit, "分隊") if _tw(ctx.org_unit) else (ctx.unit.strip() or "○○分隊")
+        plan = f"{ctx.year}年度{unit}{ctx.activity}"
+    else:
+        plan = f"{_yixiao_unit(ctx)}{_plan_core(ctx)}"
+    names = [f"臺東縣消防局辦理「{plan}」計畫", "經費概算表"]
+    towns = []
+    for s in ctx.sources:
+        if s["kind"] == "rep" and _township_name(s) not in towns:
+            towns.append(_township_name(s))
+    if ctx.plan_type == "equipment":
+        names += [f"{t}計畫申請表(含計畫書及經費概算表)" for t in towns]
+        names += ["估價單", "設備類案件申請審核表"]
+    else:
+        if ctx.courses:
+            names.append("課程表" if ctx.plan_type == "training" else "流程表")
+        if ctx.plan_type == "training" or ctx.roster:
+            names.append("人員名冊")
+    if any(s["kind"] == "councilor" for s in ctx.sources):
+        names.append(f"臺東縣議員建議補助{kind}類案件建議表")
+    for t in towns:
+        names.append(f"{ctx.year}年{t.removesuffix('公所')}代表建議補助活動、工程或設備類案件建議表")
+    if ctx.plan_type == "training":
+        names.append("臺東縣消防局訓練安全計畫與檢核表")
+    return names
+
+
+def _submission_attach_sentence(ctx):
+    names = submission_attachment_names(ctx)
+    joined = names[0] if len(names) == 1 else "、".join(names[:-1]) + "及" + names[-1]
+    return f"檢陳{joined}等資料各1份。"
+
+
+def award_breakdown(ctx):
+    """獎懲明細 [(職務, 人數, 獎別, 次數)]，依單位主管、承辦人員、協辦人員排列。沒有就回傳空清單。"""
+    basis = ctx.award_basis or ("custom" if ctx.awards else "none")
+    if basis == "amount":
+        s = float(ctx.subsidy or 0)
+        if s >= 300000:
+            return [("單位主管", 1, "記功", 1), ("承辦人員", 1, "記功", 1), ("協辦人員", 2, "嘉獎", 2)]
+        if s >= 100000:
+            return [("單位主管", 1, "嘉獎", 2), ("承辦人員", 1, "嘉獎", 2), ("協辦人員", 2, "嘉獎", 2)]
+        if s >= 50000:
+            return [("單位主管", 1, "嘉獎", 1), ("承辦人員", 1, "嘉獎", 1), ("協辦人員", 2, "嘉獎", 1)]
+        if s >= 20000:
+            return [("承辦人員", 1, "嘉獎", 1), ("協辦人員", 2, "嘉獎", 1)]
+        return []
+    if basis == "days":
+        if ctx.plan_type == "equipment" or not ctx.start or not ctx.end or ctx.end < ctx.start:
+            return []
+        lead = 2 if (ctx.end - ctx.start).days + 1 >= 3 else 1
+        return [("單位主管", 1, "嘉獎", lead), ("承辦人員", 1, "嘉獎", 2), ("協辦人員", 2, "嘉獎", 1)]
+    if basis == "custom" and ctx.awards:
+        return [(a["role"], a["count"], a["kind"], a["times"]) for a in ctx.awards]
+    return []
+
+
+SUBMISSION_AWARD_LEAD = "本案辦理完竣相關出力人員依本局「消防專業人員獎懲標準表」規定辦理獎懲作業。"
+
+
+def submission_close(ctx):
+    if any(s["kind"] == "councilor" for s in ctx.sources):
+        return "陳核後移請業務單位依規定程序辦理後續建議表用印暨發文報府彙核等相關事宜。"
+    return "陳核後移請業務單位依規定程序辦理後續建議表用印暨發文等相關事宜。"
+
+
+def submission_sections(ctx):
+    """陳報內容各點 [(編號, 本文, [子項])]：緣由、經費、檢陳資料、獎懲（有才列）、陳核後辦理。"""
+    parts = [(_submission_reason(ctx), []), (_submission_fund(ctx), []), (_submission_attach_sentence(ctx), [])]
+    award = award_breakdown(ctx)
     if award:
-        out.append(award)
+        subs = [f"（{_CN_PLAIN[n]}）{role}{count}名：{kind}{times}次。" for n, (role, count, kind, times) in
+                enumerate(award[: len(_CN_PLAIN)])]
+        parts.append((SUBMISSION_AWARD_LEAD, subs))
+    parts.append((submission_close(ctx), []))
+    return [(f"{_CN_PLAIN[n]}、", text, subs) for n, (text, subs) in enumerate(parts)]
+
+
+def submission_body(ctx):
+    """陳報內容逐行文字（含編號與獎懲子項）。"""
+    out = []
+    for no, text, subs in submission_sections(ctx):
+        out.append(no + text)
+        out.extend(subs)
     return out
+
+
+def submission_signoff_labels(ctx):
+    """簽核欄：承辦人、分隊長、大隊長。大隊自己送件時中間改為單位主管。"""
+    return ["承辦人", "分隊長" if _tw(ctx.org_unit) or not _tw(ctx.org_battalion) else "單位主管", "大隊長"]
 
 
 def submission_markdown(ctx):
     lines = ([f"案件編號：{ctx.case_no}", ""] if ctx.case_no else [])
-    squad, battalion = submission_signoff_units(ctx)
-    lines += [f"**{org_title(ctx)}陳報單**　　{submission_print_date()}", "",
-              SUBMISSION_DOC_NO, "",
-              f"**案由**：{submission_subject(ctx)}", "", "**陳報內容**：", ""]
-    for p in submission_body(ctx):
-        lines += [line + "  " for line in p.split("\n")]
-    lines += ["", f"敬會　{meet_text(ctx)}", "", "敬陳　局長", "",
-              f"{squad}　　{battalion}", "",
-              "承辦人員　　單位主管　　承辦人員　　大隊主管"]
+    lines += [f"**{org_title(ctx)}陳報單**　　{submission_print_date()}　{SUBMISSION_DOC_NO}", "",
+              f"**主旨**：{submission_subject(ctx)}", "", "**陳報內容**：", ""]
+    lines += [line + "  " for line in submission_body(ctx)]
+    lines += ["", f"敬會　{meet_text(ctx).replace('、', '　　')}", "", "敬陳　局長", "",
+              "　　".join(submission_signoff_labels(ctx))]
     return "\n".join(lines)
 
 
 # ---------------------------------------------------------------- Word
+def _kai_default(doc, size=14):
+    """整份文件預設字型改成標楷體（含空白欄位、段落標記與之後手動輸入的文字），並拿掉佈景主題字型。"""
+    from docx.oxml import OxmlElement
+    from docx.oxml.ns import qn
+    from docx.shared import Pt
+    styles = doc.styles.element
+    targets = []
+    defaults = styles.find(qn("w:docDefaults"))
+    if defaults is not None:
+        rpr_default = defaults.find(qn("w:rPrDefault"))
+        if rpr_default is not None and rpr_default.find(qn("w:rPr")) is not None:
+            targets.append(rpr_default.find(qn("w:rPr")))
+    for style in doc.styles:
+        if style.type == 1 or getattr(style, "font", None) is not None:   # 段落與字元樣式
+            try:
+                targets.append(style.element.get_or_add_rPr())
+            except AttributeError:
+                pass
+    for rpr in targets:
+        if rpr.find(qn("w:rFonts")) is None:
+            rpr.insert(0, OxmlElement("w:rFonts"))
+    for rfonts in styles.iter(qn("w:rFonts")):
+        for attr in ("w:asciiTheme", "w:hAnsiTheme", "w:eastAsiaTheme", "w:cstheme"):
+            rfonts.attrib.pop(qn(attr), None)
+        for attr in ("w:ascii", "w:hAnsi", "w:eastAsia", "w:cs"):
+            rfonts.set(qn(attr), "標楷體")
+    doc.styles["Normal"].font.size = Pt(size)
+
+
 def _set_font(run, size=14, bold=False, name="標楷體"):
     from docx.oxml.ns import qn
     run.font.name = name
@@ -1995,6 +2192,7 @@ def _set_font(run, size=14, bold=False, name="標楷體"):
         rfonts = OxmlElement("w:rFonts")
         rpr.append(rfonts)
     rfonts.set(qn("w:eastAsia"), name)
+    rfonts.set(qn("w:cs"), name)
 
 
 def _para(doc, text, size=14, bold=False, align=None, indent=None, space_after=6):
@@ -2052,6 +2250,7 @@ def build_docx(ctx):
     from docx.shared import Cm
 
     doc = Document()
+    _kai_default(doc)
     _case_no_header(doc, ctx)
     sec = doc.sections[0]
     sec.left_margin = sec.right_margin = Cm(2.2)
@@ -2144,46 +2343,131 @@ def _no_table_borders(table):
     tbl_pr.append(borders)
 
 
+def _cell_span(cell, n):
+    from docx.oxml import OxmlElement
+    from docx.oxml.ns import qn
+    pr = cell._tc.get_or_add_tcPr()
+    for old in pr.findall(qn("w:gridSpan")):
+        pr.remove(old)
+    if n > 1:
+        e = OxmlElement("w:gridSpan")
+        e.set(qn("w:val"), str(n))
+        pr.append(e)
+
+
+def _cell_valign(cell, where="center"):
+    from docx.enum.table import WD_CELL_VERTICAL_ALIGNMENT as V
+    cell.vertical_alignment = {"center": V.CENTER, "top": V.TOP}[where]
+
+
+def _row_height(row, cm):
+    from docx.enum.table import WD_ROW_HEIGHT_RULE
+    from docx.shared import Cm
+    row.height = Cm(cm)
+    row.height_rule = WD_ROW_HEIGHT_RULE.AT_LEAST
+
+
+def _cell_lines(cell, lines, size=14, bold=False, align=None, hanging_cm=0.0, exact_pt=22):
+    """把文字一行一段寫進儲存格。hanging_cm 是凸排（「一、」後面的字對齊）。"""
+    from docx.shared import Cm, Pt
+    from docx.enum.text import WD_LINE_SPACING
+    cell.text = ""
+    first = True
+    for line in lines:
+        para = cell.paragraphs[0] if first else cell.add_paragraph()
+        first = False
+        if isinstance(line, tuple):
+            text, indent = line
+        else:
+            text, indent = line, hanging_cm
+        run = para.add_run(text)
+        _set_font(run, size, bold)
+        pf = para.paragraph_format
+        if align is not None:
+            para.alignment = align
+        if indent:
+            pf.left_indent = Cm(indent)
+            pf.first_line_indent = Cm(-indent)
+        pf.space_before = pf.space_after = Pt(0)
+        if exact_pt:
+            pf.line_spacing_rule = WD_LINE_SPACING.EXACTLY
+            pf.line_spacing = Pt(exact_pt)
+
+
 def build_submission_docx(ctx):
-    """申請陳報單 Word：抬頭緊接陳報單、列印日期、空白字號、三段陳報內容、分隊與大隊簽核欄。"""
+    """申請陳報單 Word，比照 115 年大豐分隊陳報單：A4、一張 7 欄表格；
+    抬頭＋日期＋字號、主旨、陳報內容（一～五點，含敬會）、敬陳局長、承辦人／分隊長／大隊長簽核欄。"""
     from docx import Document
-    from docx.enum.text import WD_ALIGN_PARAGRAPH
+    from docx.enum.text import WD_ALIGN_PARAGRAPH as A
     from docx.shared import Cm
 
     doc = Document()
+    _kai_default(doc)
     _case_no_header(doc, ctx)
     sec = doc.sections[0]
-    sec.left_margin = sec.right_margin = Cm(1.8)
-    sec.top_margin = sec.bottom_margin = Cm(1.6)
+    sec.page_width, sec.page_height = Cm(21.0), Cm(29.7)
+    sec.left_margin = sec.right_margin = Cm(2.2)
+    sec.top_margin = sec.bottom_margin = Cm(1.3)
 
-    head = doc.add_table(rows=1, cols=2)
-    _no_table_borders(head)
-    _fill_cell(head.rows[0].cells[0], [f"{org_title(ctx)}陳報單"], 16, True, WD_ALIGN_PARAGRAPH.LEFT)
-    _fill_cell(head.rows[0].cells[1], [submission_print_date()], 12, False, WD_ALIGN_PARAGRAPH.RIGHT)
-    head.rows[0].cells[0].width, head.rows[0].cells[1].width = Cm(11.2), Cm(6.2)
-    _para(doc, SUBMISSION_DOC_NO, 14, False, WD_ALIGN_PARAGRAPH.LEFT, space_after=6)
-
-    t = doc.add_table(rows=4, cols=2)
+    widths = [0.94, 1.5, 3.25, 2.25, 3.5, 2.0, 3.54]
+    t = doc.add_table(rows=6, cols=7)
     t.style = "Table Grid"
-    labels = ["案　由", "陳報內容", "敬　會", "敬　陳"]
-    for row, label in zip(t.rows, labels):
-        _fill_cell(row.cells[0], [label], 14, True, WD_ALIGN_PARAGRAPH.CENTER)
-        row.cells[0].width, row.cells[1].width = Cm(2.4), Cm(15.0)
+    t.autofit = False
+    from docx.oxml.ns import qn
+    for g, w in zip(t._tbl.tblGrid.iter(qn("w:gridCol")), widths):
+        g.set(qn("w:w"), str(int(w * 567)))
+    for row in t.rows:
+        for c, w in zip(row.cells, widths):
+            c.width = Cm(w)
 
-    _fill_cell(t.rows[0].cells[1], [submission_subject(ctx)])
-    body_lines = [line for p in submission_body(ctx) for line in p.split("\n")]
-    _fill_cell(t.rows[1].cells[1], body_lines)
-    _fill_cell(t.rows[2].cells[1], [meet_text(ctx)])
-    _fill_cell(t.rows[3].cells[1], ["局長"])
+    # 抬頭（跨兩列）＋日期、字號
+    title = t.cell(0, 0).merge(t.cell(1, 4))
+    _cell_lines(title, [f"{org_title(ctx)}陳報單"], 18, True, A.CENTER, exact_pt=0)
+    _cell_valign(title)
+    date_cell = t.cell(0, 5).merge(t.cell(0, 6))
+    no_cell = t.cell(1, 5).merge(t.cell(1, 6))
+    _cell_lines(date_cell, [submission_print_date()], 12, False, A.DISTRIBUTE, exact_pt=0)
+    _cell_lines(no_cell, [SUBMISSION_DOC_NO], 12, False, A.DISTRIBUTE, exact_pt=0)
+    _cell_valign(date_cell)
+    _cell_valign(no_cell)
 
-    _para(doc, "", 6, space_after=2)
-    sign = doc.add_table(rows=2, cols=8)
-    sign.style = "Table Grid"
-    squad, battalion = submission_signoff_units(ctx)
-    _fill_cell(sign.cell(0, 0).merge(sign.cell(0, 3)), [squad], 12, True, WD_ALIGN_PARAGRAPH.CENTER)
-    _fill_cell(sign.cell(0, 4).merge(sign.cell(0, 7)), [battalion], 12, True, WD_ALIGN_PARAGRAPH.CENTER)
-    for i, label in enumerate(["承辦人員", "", "單位主管", "", "承辦人員", "", "大隊主管", ""]):
-        _fill_cell(sign.cell(1, i), [label or "\n\n"], 12, bool(label), WD_ALIGN_PARAGRAPH.CENTER)
+    # 主旨
+    _cell_lines(t.cell(2, 0), ["主旨"], 14, False, A.CENTER, exact_pt=0)
+    _cell_valign(t.cell(2, 0))
+    subj = t.cell(2, 1).merge(t.cell(2, 6))
+    _cell_lines(subj, [submission_subject(ctx)], 14, False, A.JUSTIFY, exact_pt=22)
+    _cell_valign(subj)
+    _row_height(t.rows[2], 1.54)
+
+    # 陳報內容
+    _cell_lines(t.cell(3, 0), ["陳", "報", "內", "容"], 14, False, A.CENTER, exact_pt=0)
+    _cell_valign(t.cell(3, 0))
+    body = t.cell(3, 1).merge(t.cell(3, 6))
+    lines = []
+    for no, text, subs in submission_sections(ctx):
+        lines.append((no + text, 0.99))
+        lines.extend((sub, 0) for sub in subs)
+    lines.append(("", 0))
+    units = meet_text(ctx).split("、")
+    gap = "　　" if len(units) <= 3 else "　"
+    lines.append(("敬會" + gap + gap.join(units), 0))
+    _cell_lines(body, lines, 14, False, A.JUSTIFY, exact_pt=22)
+    _row_height(t.rows[3], 18.44)
+
+    # 敬陳 局長
+    respect = t.cell(4, 0).merge(t.cell(4, 6))
+    _cell_lines(respect, [("敬陳", 0), ("　　局長", 0)], 14, False, A.LEFT, exact_pt=0)
+    _cell_valign(respect)
+    _row_height(t.rows[4], 2.22)
+
+    # 簽核欄：承辦人（跨兩欄）、空白、分隊長、空白、大隊長、空白
+    labels = submission_signoff_labels(ctx)
+    first = t.cell(5, 0).merge(t.cell(5, 1))
+    for cell, text in ((first, labels[0]), (t.cell(5, 3), labels[1]), (t.cell(5, 5), labels[2])):
+        _cell_lines(cell, [text], 14, False, A.CENTER, exact_pt=0)
+        _cell_valign(cell)
+    _row_height(t.rows[5], 1.48)
+
     buf = io.BytesIO()
     doc.save(buf)
     return buf.getvalue()

@@ -469,7 +469,7 @@ class AppLoaderTests(unittest.TestCase):
                 source_label="議員建議補助款",
             )
             self.assertEqual(items[0]["subsidy"], 1000)
-            self.assertEqual(loaded.MODULE_REVISION, 13)
+            self.assertEqual(loaded.MODULE_REVISION, 14)
         finally:
             import importlib
             importlib.reload(live)
@@ -541,3 +541,22 @@ class AutofillMealGiftTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class KaiFontTests(unittest.TestCase):
+    def test_word_outputs_use_kai_everywhere(self):
+        """計畫書、陳報單：文字、樣式預設都是標楷體，沒有佈景主題字型。"""
+        import io, re, zipfile
+        import plan_cases
+        ctx = pg.case_context(plan_cases.CASE_KEYS[0], TODAY)
+        for raw in (pg.build_docx(ctx), pg.build_submission_docx(ctx)):
+            z = zipfile.ZipFile(io.BytesIO(raw))
+            for part in ("word/document.xml", "word/styles.xml"):
+                xml = z.read(part).decode("utf-8")
+                fonts = re.findall(r"<w:rFonts[^>]*/>", xml)
+                self.assertTrue(fonts, part)
+                for f in fonts:
+                    self.assertNotIn("Theme", f, part)
+                    self.assertNotIn("theme", f, part)
+                    for attr in re.findall(r'w:(?:ascii|hAnsi|eastAsia|cs)="([^"]*)"', f):
+                        self.assertEqual(attr, "標楷體", (part, f))
