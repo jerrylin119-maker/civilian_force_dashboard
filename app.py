@@ -96,6 +96,9 @@ st.set_page_config(
     initial_sidebar_state="expanded"
 )
 
+from designer_badge import render_designer_badge
+render_designer_badge(3)
+
 # 初始化資料庫
 # 初始化資料庫
 db.init_db()
