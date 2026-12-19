@@ -2779,7 +2779,7 @@ if selected_tab in ["💰 補捐助業務"] + SUBSIDY_SUB_TABS:
 # === 1. 專業義消承辦人 Tab ===
 if selected_tab == "🎖️ 專業義消承辦人":
     # 設計者標誌只放在首頁（預設分頁）右下角
-    from designer_badge import render_designer_badge
+    from jerrylin_badge import render_designer_badge
     render_designer_badge()
     st.markdown("""
     <div style="background: linear-gradient(to right, #eff6ff, #f8fafc); border: 1px solid #bfdbfe; border-radius: 10px; padding: 1.2rem 1.5rem; margin-bottom: 1.5rem;">
