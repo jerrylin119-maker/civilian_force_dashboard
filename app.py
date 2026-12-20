@@ -28,6 +28,7 @@ import case_pages
 import case_registry
 import subsidy_sso
 import portal_ui
+from styles.portal_theme import apply_portal_theme, header_html
 import subsidy_content as sc
 from maintenance_auth import MAINTENANCE_DISABLED_MESSAGE, maintenance_passwords
 
@@ -252,311 +253,8 @@ def show_flash_message():
             st.info(msg["text"])
         st.session_state["flash_message"] = None
 
-# 自訂樣式 (CSS)
-st.markdown("""
-<style>
-    /* 全域字體與色彩 */
-    .main-header {
-        background: linear-gradient(135deg, #0f2b48 0%, #1e3a8a 50%, #2563eb 100%);
-        color: white;
-        padding: 1.4rem 2rem;
-        border-radius: 12px;
-        margin-bottom: 1.2rem;
-        box-shadow: 0 4px 12px rgba(30, 58, 138, 0.15);
-    }
-    .main-header h1 {
-        color: white !important;
-        font-size: 1.85rem;
-        font-weight: 700;
-        margin-bottom: 0.3rem;
-    }
-    .main-header p {
-        color: #e0e7ff;
-        font-size: 0.95rem;
-        margin-bottom: 0;
-    }
-
-    /* 頂部現代導航標籤列樣式 */
-    div[data-testid="stRadio"] > div[role="radiogroup"] {
-        display: flex;
-        flex-wrap: wrap;
-        gap: 8px;
-        background: #f1f5f9;
-        padding: 6px;
-        border-radius: 10px;
-        border: 1px solid #e2e8f0;
-        margin-bottom: 1.5rem;
-    }
-    div[data-testid="stRadio"] > div[role="radiogroup"] > label {
-        background: #ffffff;
-        border: 1px solid #cbd5e1;
-        padding: 8px 16px;
-        border-radius: 8px;
-        cursor: pointer;
-        font-weight: 600;
-        color: #334155;
-        transition: all 0.2s ease;
-        box-shadow: 0 1px 3px rgba(0,0,0,0.04);
-    }
-    div[data-testid="stRadio"] > div[role="radiogroup"] > label:hover {
-        background: #eff6ff;
-        border-color: #3b82f6;
-        color: #1d4ed8;
-    }
-    div[data-testid="stRadio"] > div[role="radiogroup"] > label[data-checked="true"],
-    div[data-testid="stRadio"] > div[role="radiogroup"] > label:has(input:checked) {
-        background: #2563eb !important;
-        color: #ffffff !important;
-        border-color: #1d4ed8 !important;
-        box-shadow: 0 2px 8px rgba(37, 99, 235, 0.3) !important;
-    }
-    div[data-testid="stRadio"] > div[role="radiogroup"] > label div[data-testid="stMarkdownContainer"] p {
-        font-size: 0.95rem;
-        font-weight: 600;
-        margin: 0;
-        color: #334155 !important;   /* 夜間模式下文字預設是白色，白底導覽鈕會看不到字，明確指定深色字 */
-    }
-    div[data-testid="stRadio"] > div[role="radiogroup"] > label:hover div[data-testid="stMarkdownContainer"] p {
-        color: #1d4ed8 !important;
-    }
-    div[data-testid="stRadio"] > div[role="radiogroup"] > label:has(input:checked) div[data-testid="stMarkdownContainer"] p {
-        color: #ffffff !important;
-    }
-
-    /* 專業義消承辦人專屬精簡情境卡片 */
-    .guide-clean-container {
-        background: #ffffff;
-        border: 1px solid #e2e8f0;
-        border-radius: 12px;
-        padding: 1.5rem 1.8rem;
-        margin-bottom: 1.8rem;
-        box-shadow: 0 3px 10px rgba(0, 0, 0, 0.04);
-        border-left: 6px solid #2563eb;
-    }
-    .guide-clean-header {
-        display: flex;
-        align-items: center;
-        margin-bottom: 0.8rem;
-    }
-    .guide-clean-title {
-        font-size: 1.3rem;
-        font-weight: 700;
-        color: #1e3a8a;
-    }
-    .guide-clean-badge {
-        background: #eff6ff;
-        border: 1px solid #bfdbfe;
-        color: #1d4ed8;
-        padding: 0.2rem 0.65rem;
-        border-radius: 9999px;
-        font-size: 0.82rem;
-        font-weight: 600;
-        margin-left: 0.8rem;
-    }
-    .guide-desc-box {
-        background: #f8fafc;
-        border: 1px solid #e2e8f0;
-        border-left: 4px solid #3b82f6;
-        border-radius: 8px;
-        padding: 0.9rem 1.2rem;
-        color: #1e293b;
-        font-size: 0.96rem;
-        line-height: 1.6;
-        margin-bottom: 0.8rem;
-    }
-
-    /* KPI 卡片 */
-    .metric-card {
-        background: white;
-        border: 1px solid #e2e8f0;
-        border-radius: 10px;
-        padding: 1rem 1.2rem;
-        text-align: center;
-        box-shadow: 0 2px 4px rgba(0,0,0,0.03);
-        border-top: 4px solid #3b82f6;
-    }
-    .metric-card-alert {
-        border-top: 4px solid #dc2626;
-        background: #fff5f5;
-    }
-    .metric-card-warning {
-        border-top: 4px solid #f59e0b;
-    }
-    .metric-card-success {
-        border-top: 4px solid #10b981;
-    }
-    .metric-title {
-        color: #64748b;
-        font-size: 0.85rem;
-        font-weight: 600;
-        text-transform: uppercase;
-        margin-bottom: 0.3rem;
-    }
-    .metric-value {
-        color: #0f172a;
-        font-size: 1.8rem;
-        font-weight: 700;
-    }
-
-    /* 業務項目卡片 */
-    .task-card {
-        background: #ffffff;
-        border: 1px solid #e2e8f0;
-        border-radius: 10px;
-        padding: 1.2rem 1.4rem;
-        margin-bottom: 1.2rem;
-        box-shadow: 0 2px 6px rgba(0,0,0,0.04);
-        transition: transform 0.15s ease, box-shadow 0.15s ease;
-    }
-    .task-card:hover {
-        box-shadow: 0 6px 16px rgba(0,0,0,0.08);
-        border-color: #cbd5e1;
-    }
-    .task-card-highlighted {
-        border-left: 6px solid #dc2626;
-        background: linear-gradient(to right, #fffafa 0%, #ffffff 100%);
-    }
-    .task-card-target-focus {
-        border: 2px solid #2563eb !important;
-        border-left: 8px solid #2563eb !important;
-        background: linear-gradient(to right, #eff6ff 0%, #ffffff 100%) !important;
-        box-shadow: 0 4px 16px rgba(37, 99, 235, 0.2) !important;
-    }
-
-    /* 異動重點醒目紅字警告框 */
-    .highlight-banner {
-        background: #fee2e2;
-        border: 1px solid #fca5a5;
-        border-left: 5px solid #dc2626;
-        color: #991b1b;
-        padding: 0.75rem 1rem;
-        border-radius: 6px;
-        font-size: 0.95rem;
-        font-weight: 600;
-        margin: 0.7rem 0 1rem 0;
-        box-shadow: 0 2px 4px rgba(220, 38, 38, 0.08);
-        animation: pulse-border 2.5s infinite;
-    }
-    @keyframes pulse-border {
-        0% { box-shadow: 0 0 0 0 rgba(220, 38, 38, 0.3); }
-        70% { box-shadow: 0 0 0 6px rgba(220, 38, 38, 0); }
-        100% { box-shadow: 0 0 0 0 rgba(220, 38, 38, 0); }
-    }
-
-    /* 狀態標籤 */
-    .badge-status {
-        display: inline-block;
-        padding: 0.2rem 0.6rem;
-        border-radius: 9999px;
-        font-size: 0.78rem;
-        font-weight: 600;
-        margin-left: 0.5rem;
-    }
-    .badge-normal { background: #dcfce7; color: #15803d; border: 1px solid #86efac; }
-    .badge-running { background: #dbeafe; color: #1d4ed8; border: 1px solid #93c5fd; }
-    .badge-planning { background: #fef3c7; color: #b45309; border: 1px solid #fde68a; }
-    .badge-reimburse { background: #ffedd5; color: #c2410c; border: 1px solid #fdba74; }
-    .badge-closed { background: #f1f5f9; color: #475569; border: 1px solid #cbd5e1; }
-
-    .badge-subcat {
-        background: #ede9fe;
-        color: #5b21b6;
-        padding: 0.2rem 0.55rem;
-        border-radius: 6px;
-        font-size: 0.8rem;
-        font-weight: 600;
-        margin-right: 0.4rem;
-    }
-
-    /* 補捐助流程進度指示器 */
-    .pipeline-step {
-        display: inline-block;
-        padding: 0.4rem 0.8rem;
-        margin: 0.2rem 0.15rem;
-        border-radius: 6px;
-        font-size: 0.85rem;
-        font-weight: 600;
-        border: 1px solid #e2e8f0;
-    }
-    .step-active { background: #2563eb; color: white; border-color: #1d4ed8; }
-    .step-pending { background: #f8fafc; color: #64748b; }
-    .step-plain { background: #eff6ff; color: #1e40af; border-color: #bfdbfe; }
-    .step-done { background: #ecfdf5; color: #047857; border-color: #a7f3d0; }
-
-    /* 連結藥丸標籤 */
-    .link-box {
-        display: inline-block;
-        background: #f0fdfa;
-        border: 1px solid #99f6e4;
-        color: #0f766e;
-        padding: 0.35rem 0.8rem;
-        border-radius: 6px;
-        font-size: 0.88rem;
-        margin: 0.25rem 0.4rem 0.25rem 0;
-        font-weight: 600;
-    }
-    .pending-box {
-        display: inline-block;
-        background: #f8fafc;
-        border: 1px dashed #cbd5e1;
-        color: #64748b;
-        padding: 0.35rem 0.8rem;
-        border-radius: 6px;
-        font-size: 0.88rem;
-        margin: 0.25rem 0.4rem 0.25rem 0;
-    }
-
-    /* 回饋留言卡片 */
-    .feedback-card {
-        background: #ffffff;
-        border: 1px solid #e2e8f0;
-        border-radius: 10px;
-        padding: 1.2rem 1.4rem;
-        margin-bottom: 1rem;
-        box-shadow: 0 2px 6px rgba(0,0,0,0.03);
-    }
-    .feedback-reply-box {
-        background: #f0fdf4;
-        border: 1px solid #bbf7d0;
-        border-left: 5px solid #10b981;
-        padding: 0.8rem 1rem;
-        border-radius: 6px;
-        margin-top: 0.8rem;
-        color: #166534;
-        font-size: 0.92rem;
-    }
-
-    /* 專業 Markdown / HTML 表格樣式 */
-    table {
-        width: 100% !important;
-        border-collapse: collapse !important;
-        margin: 1rem 0 !important;
-        font-size: 0.92rem !important;
-        border-radius: 8px !important;
-        overflow: hidden !important;
-        box-shadow: 0 2px 6px rgba(0,0,0,0.04) !important;
-    }
-    th {
-        background: #1e3a8a !important;
-        color: #ffffff !important;
-        font-weight: 700 !important;
-        text-align: left !important;
-        padding: 10px 14px !important;
-        border: 1px solid #1e3a8a !important;
-    }
-    td {
-        padding: 9px 14px !important;
-        border: 1px solid #e2e8f0 !important;
-        color: #334155 !important;
-    }
-    tr:nth-child(even) {
-        background-color: #f8fafc !important;
-    }
-    tr:hover {
-        background-color: #eff6ff !important;
-    }
-</style>
-""", unsafe_allow_html=True)
+# 自訂樣式 (CSS)：集中在 styles/portal_theme.py，與 2 號系統「義消專長資料庫」同一套設計語言
+apply_portal_theme()
 
 # ========== 啟動時自動從 GitHub 備份還原（若 DB 是空的）==========
 if "auto_restore_checked" not in st.session_state:
@@ -782,7 +480,7 @@ def render_doc_links(links_text):
             if item_type == "pending":
                 st.markdown(f"<div class='pending-box'>⏳ {label}</div>", unsafe_allow_html=True)
             elif item_type == "link":
-                st.markdown(f"<div class='link-box'>🔗 <a href='{url}' target='_blank' style='text-decoration:none;color:#0f766e;'><strong>{label}</strong></a> &nbsp;<span style='font-size:0.8rem;color:#64748b;'>({url})</span></div>", unsafe_allow_html=True)
+                st.markdown(f"<div class='link-box'>🔗 <a href='{url}' target='_blank' style='text-decoration:none;color:#0F2942;'><strong>{label}</strong></a> &nbsp;<span style='font-size:0.8rem;color:#64748b;'>({url})</span></div>", unsafe_allow_html=True)
             else:
                 st.markdown(f"- 📄 {label}")
         st.markdown("<br>", unsafe_allow_html=True)
@@ -955,12 +653,12 @@ def render_application_notes_page():
     last_upd = _latest_update(all_notes)
 
     st.markdown(f"""
-    <div style="background: linear-gradient(to right, #fffbeb, #fff7ed); border: 1px solid #fde68a; border-radius: 10px; padding: 1.2rem 1.5rem; margin-bottom: 1.2rem;">
-        <h3 style="color:#92400e; margin-top:0; margin-bottom:0.4rem;">📌 補捐助申請案件注意要點</h3>
-        <p style="color:#78350f; font-size:0.95rem; margin-bottom:0.6rem;">
+    <div class="pt-section-intro">
+        <h3>📌 補捐助申請案件注意要點</h3>
+        <p>
             依申請類型（活動費、設備費）彙整計畫書、概算表及公文審查時的注意事項，會隨申請案件陸續補充，送件前請先逐項對照。
         </p>
-        <span style="font-size:0.85rem; color:#92400e; background:#fef3c7; border:1px solid #fcd34d; border-radius:9999px; padding:2px 12px;">
+        <span class="pt-chip">
             🕒 最後更新：<strong>{last_upd or '尚無資料'}</strong> &nbsp;|&nbsp; 共 {len(all_notes)} 項
         </span>
     </div>
@@ -1053,12 +751,12 @@ def render_error_cases_page():
     last_upd = _latest_update(all_cases)
 
     st.markdown(f"""
-    <div style="background: linear-gradient(to right, #fef2f2, #fff1f2); border: 1px solid #fecaca; border-radius: 10px; padding: 1.2rem 1.5rem; margin-bottom: 1.2rem;">
-        <h3 style="color:#991b1b; margin-top:0; margin-bottom:0.4rem;">⚠️ 補捐助錯誤樣態歷史案例</h3>
-        <p style="color:#7f1d1d; font-size:0.95rem; margin-bottom:0.6rem;">
+    <div class="pt-section-intro pt-intro-alert">
+        <h3>⚠️ 補捐助錯誤樣態歷史案例</h3>
+        <p>
             彙整過去補捐助申請、審查、核銷曾發生的錯誤樣態與改善做法，供各分隊填報前比對，避免重複發生相同的退件或糾正。
         </p>
-        <span style="font-size:0.85rem; color:#991b1b; background:#fee2e2; border:1px solid #fca5a5; border-radius:9999px; padding:2px 12px;">
+        <span class="pt-chip">
             🕒 最後更新：<strong>{last_upd or '尚無資料'}</strong> &nbsp;|&nbsp; 共 {len(all_cases)} 則案例
         </span>
     </div>
@@ -1175,9 +873,9 @@ def _flow_markdown(lines):
 def render_subsidy_process_page():
     """🧭 申請與核銷流程：分隊／大隊／科室各做什麼、數字速查、陳報單範例句、科室對照、常見問答"""
     st.markdown("""
-    <div style="background: linear-gradient(to right, #eff6ff, #f0f9ff); border: 1px solid #bfdbfe; border-radius: 10px; padding: 1.2rem 1.5rem; margin-bottom: 1.2rem;">
-        <h3 style="color:#1e3a8a; margin-top:0; margin-bottom:0.4rem;">🧭 補捐助申請與核銷流程</h3>
-        <p style="color:#1e40af; font-size:0.95rem; margin-bottom:0;">
+    <div class="pt-section-intro">
+        <h3>🧭 補捐助申請與核銷流程</h3>
+        <p>
             議員及代表建議補助款的申請、核銷作業，依「補助經費來源」選擇你的案件類型，就能看到分隊、大隊、承辦業務科室各自要做的事，以及發文單位與憑證去向。
         </p>
     </div>
@@ -1321,13 +1019,13 @@ def render_settlement_check_page():
     import subsidy_check as chk
 
     st.markdown("""
-    <div style="background: linear-gradient(to right, #f0fdf4, #ecfdf5); border: 1px solid #bbf7d0; border-radius: 10px; padding: 1.2rem 1.5rem; margin-bottom: 1.2rem;">
-        <h3 style="color:#166534; margin-top:0; margin-bottom:0.4rem;">✅ 核銷自我檢核</h3>
-        <p style="color:#14532d; font-size:0.95rem; margin-bottom:0.4rem;">
+    <div class="pt-section-intro">
+        <h3>✅ 核銷自我檢核</h3>
+        <p>
             送大隊初審前，先自己檢查一次：①收支清單的金額有沒有違反補助比例規定、②核銷文件有沒有備齊。
             規則與大隊「建議補助款【核銷案】初審檢核表」一致。
         </p>
-        <span style="font-size:0.85rem; color:#166534; background:#dcfce7; border:1px solid #86efac; border-radius:9999px; padding:2px 12px;">
+        <span class="pt-chip">
             🔒 輸入的資料只在這個網頁暫時計算，不會儲存或上傳
         </span>
     </div>
@@ -1643,7 +1341,7 @@ def _default_squad_name(acct):
 
 
 def _step_heading(text):
-    st.markdown(f'<h4 style="color:#dc2626; margin:1.5rem 0 0.3rem 0; font-weight:700;">{text}</h4>',
+    st.markdown(f'<h4 style="color:#0F2942; margin:1.5rem 0 0.3rem 0; font-weight:700; border-left:4px solid #C53030; padding-left:0.55rem;">{text}</h4>',
                 unsafe_allow_html=True)
 
 
@@ -1655,13 +1353,13 @@ def _render_plan_generator_inner():
     pg = load_plan_generator()
 
     st.markdown("""
-    <div style="background: linear-gradient(to right, #eff6ff, #eef2ff); border: 1px solid #bfdbfe; border-radius: 10px; padding: 1.2rem 1.5rem; margin-bottom: 1.2rem;">
-        <h3 style="color:#1e3a8a; margin-top:0; margin-bottom:0.4rem;">✏️ 計畫書與概算表產生器（草稿）</h3>
-        <p style="color:#1e40af; font-size:0.95rem; margin-bottom:0.4rem;">
+    <div class="pt-section-intro">
+        <h3>✏️ 計畫書與概算表產生器（草稿）</h3>
+        <p>
             選擇計畫類型、填入必要資料，系統用固定範本產出<strong>計畫書（Word）</strong>與<strong>經費概算表（Excel）</strong>草稿，
             並在產出前先檢查自籌款、餐費比例、用字、備註欄等規定。
         </p>
-        <span style="font-size:0.85rem; color:#1e3a8a; background:#dbeafe; border:1px solid #93c5fd; border-radius:9999px; padding:2px 12px;">
+        <span class="pt-chip">
             🔒 輸入的資料只在這個網頁暫時計算，不會儲存或上傳｜草稿仍須由承辦人確認後再送審
         </span>
     </div>
@@ -2274,9 +1972,9 @@ def render_subsidy_guide():
         st.session_state["top_main_nav"] = tab_label
 
     st.markdown("""
-    <div style="background: linear-gradient(135deg, #1e3a8a 0%, #2563eb 100%); border-radius: 12px; padding: 1.4rem 1.6rem; margin-bottom: 1.2rem; color: #fff;">
-        <h2 style="margin:0 0 0.4rem 0; color:#fff; font-size:1.5rem;">👋 歡迎使用補捐助案件專區</h2>
-        <p style="margin:0; font-size:1rem; color:#dbeafe;">
+    <div class="pt-hero">
+        <h2>👋 歡迎使用補捐助案件專區</h2>
+        <p>
             這裡整理了義消向縣府及各鄉鎮公所申請補（捐）助、辦理核銷所需的流程、規定、案例與小工具。
             不知道從哪裡開始？先選下面三種情況之一，照步驟走就對了。
         </p>
@@ -2394,12 +2092,10 @@ def render_subsidy_view():
     這是給同仁方便查閱的精簡檢視，不是權限控管；維護請從主網址登入維護模式。
     """
     st.session_state["is_admin"] = False
-    st.markdown("""
-    <div class="main-header">
-        <h1>💰 臺東縣消防局民力運用及訓練科 — 補捐助案件專區</h1>
-        <p>義消申請補縣府及各鄉鎮公所補捐助案件 | 業務 SOP • 申請案件注意要點 • 錯誤樣態歷史案例 • 計畫書產生器 • 核銷自我檢核</p>
-    </div>
-    """, unsafe_allow_html=True)
+    st.markdown(header_html(
+        "💰 臺東縣消防局民力運用及訓練科 — 補捐助案件專區",
+        "義消申請補縣府及各鄉鎮公所補捐助案件 | 業務 SOP • 申請案件注意要點 • 錯誤樣態歷史案例 • 計畫書產生器 • 核銷自我檢核",
+    ), unsafe_allow_html=True)
     if case_pages.is_enabled():
         # 從入口網站帶通行證過來就直接登入補捐助帳號（科室帳號仍用原本帳密）
         subsidy_sso.accept(st, lambda: case_pages.get_accounts(case_pages.get_registry(case_pages.get_config())))
@@ -2446,20 +2142,11 @@ if st.query_params.get("view", "") == "portal":
     st.stop()
 
 # 系統頂部橫幅
-st.markdown("""
-<div class="main-header">
-    <div style="display: flex; align-items: center; justify-content: space-between;">
-        <div>
-            <h1>🚒 臺東縣消防局民力運用及訓練科 — 義消業務資訊看板</h1>
-            <p>Taitung County Fire Bureau - Civilian & Volunteer Force Training Division | 專業義消承辦人導引 • 承辦人業務即選直達 • 我有話要說雙向回饋</p>
-        </div>
-        <div style="text-align: right; font-size: 0.85rem; opacity: 0.9;">
-            📅 資料庫狀態：<strong>已連線</strong><br>
-            🏢 臺東縣消防局 民力運用及訓練科
-        </div>
-    </div>
-</div>
-""", unsafe_allow_html=True)
+st.markdown(header_html(
+    "🚒 臺東縣消防局民力運用及訓練科 — 義消業務資訊看板",
+    "Taitung County Fire Bureau - Civilian & Volunteer Force Training Division | 專業義消承辦人導引 • 承辦人業務即選直達 • 我有話要說雙向回饋",
+    "📅 資料庫狀態：<strong>已連線</strong><br>🏢 臺東縣消防局 民力運用及訓練科",
+), unsafe_allow_html=True)
 
 # 顯示任何跨頁通知提示
 show_flash_message()
@@ -2616,9 +2303,9 @@ done_items = [t for t in assigned_items if t["is_done"]]
 
 if assigned_items:
     st.markdown("""
-    <div style="background: linear-gradient(to right, #f0f9ff, #e0f2fe); border: 1px solid #bae6fd; border-left: 6px solid #0284c7; border-radius: 10px; padding: 0.8rem 1.3rem; margin-bottom: 0.5rem;">
-        <span style="font-size: 1.1rem; font-weight: 700; color: #0c4a6e;">📋 民力科近期交辦協助事項</span>
-        <span style="font-size: 0.82rem; color: #0369a1; margin-left: 0.8rem;">各外勤大隊、分隊請依下列項目確認辦理並於期限前回覆</span>
+    <div class="pt-notice-head">
+        <span class="pt-notice-title">📋 民力科近期交辦協助事項</span>
+        <span class="pt-notice-sub">各外勤大隊、分隊請依下列項目確認辦理並於期限前回覆</span>
     </div>
     """, unsafe_allow_html=True)
 
@@ -2628,7 +2315,7 @@ if assigned_items:
             if at.get("deadline_note") and at["deadline_note"].strip():
                 dl_badge = f'<span style="background:#fef3c7; color:#92400e; font-size:0.8rem; font-weight:700; padding:2px 8px; border-radius:4px; margin-left:0.6rem; border:1px solid #fde68a;">⏰ {at["deadline_note"]}</span>'
             st.markdown(f"""
-            <div style="display:flex; align-items:center; padding: 0.55rem 1rem; margin-bottom:0.3rem; background:#fff; border:1px solid #e0f2fe; border-radius:7px; border-left:4px solid #0284c7;">
+            <div style="display:flex; align-items:center; padding: 0.55rem 1rem; margin-bottom:0.3rem; background:#FFFFFF; border:1px solid #E2E8F0; border-radius:10px; border-left:4px solid #0F2942;">
                 <span style="font-size:1.1rem; margin-right:0.5rem;">🔵</span>
                 <span style="font-size:0.97rem; color:#1e293b; font-weight:600; flex:1;">{at["item_content"]}</span>
                 {dl_badge}
@@ -2639,7 +2326,7 @@ if assigned_items:
         with st.expander(f"✅ 已完成項目（{len(done_items)} 項）", expanded=False):
             for at in done_items:
                 st.markdown(f"""
-                <div style="display:flex; align-items:center; padding:0.45rem 1rem; margin-bottom:0.25rem; background:#f8fafc; border:1px solid #e2e8f0; border-radius:7px; opacity:0.65;">
+                <div style="display:flex; align-items:center; padding:0.45rem 1rem; margin-bottom:0.25rem; background:#F6F8FB; border:1px solid #E2E8F0; border-radius:10px; opacity:0.65;">
                     <span style="font-size:1rem; margin-right:0.5rem;">✅</span>
                     <span style="font-size:0.92rem; color:#64748b; text-decoration:line-through; flex:1;">{at["item_content"]}</span>
                     <span style="font-size:0.8rem; color:#94a3b8; margin-left:0.5rem;">{at.get("deadline_note", "")}</span>
@@ -2782,9 +2469,9 @@ if selected_tab == "🎖️ 專業義消承辦人":
     from jerrylin_badge import render_designer_badge
     render_designer_badge()
     st.markdown("""
-    <div style="background: linear-gradient(to right, #eff6ff, #f8fafc); border: 1px solid #bfdbfe; border-radius: 10px; padding: 1.2rem 1.5rem; margin-bottom: 1.5rem;">
-        <h3 style="color: #1e3a8a; margin-top: 0; margin-bottom: 0.4rem;">🎖️ 專業義消承辦人 — 四大實務情境作業導航</h3>
-        <p style="color: #475569; font-size: 0.95rem; margin-bottom: 0;">
+    <div class="pt-section-intro">
+        <h3>🎖️ 專業義消承辦人 — 四大實務情境作業導航</h3>
+        <p>
             專為臺東縣各外勤大隊、分隊義消承辦人量身打造之實務情境導引，依序呈現四大情境說明，點擊下拉選單即可展開完整 SOP 作業指引與系統連結。
         </p>
     </div>
@@ -2944,9 +2631,9 @@ elif selected_tab == "🌟 其他推動業務":
 # === 7. 我有話要說 Tab ===
 elif selected_tab == "💬 我有話要說":
     st.markdown("""
-    <div style="background: linear-gradient(to right, #ecfdf5, #f0fdf4); border: 1px solid #a7f3d0; border-radius: 10px; padding: 1.2rem 1.5rem; margin-bottom: 1.5rem;">
-        <h3 style="color: #065f46; margin-top: 0; margin-bottom: 0.4rem;">💬 我有話要說 — 臺東縣義消承辦人與分隊同仁雙向回饋專區</h3>
-        <p style="color: #047857; font-size: 0.95rem; margin-bottom: 0;">
+    <div class="pt-section-intro">
+        <h3>💬 我有話要說 — 臺東縣義消承辦人與分隊同仁雙向回饋專區</h3>
+        <p>
             開放臺東大隊、關山大隊、成功大隊、大武大隊各分隊義消承辦人及全體同仁提出實務執行問題、法規諮詢、作業建議或系統回饋。民力運用及訓練科將定期彙整、專人查明並公開回覆！
         </p>
     </div>

@@ -80,42 +80,34 @@ def _bold(text):
 
 
 def render_sidebar_new_systems(st):
-    """側邊欄最上方：三個新系統連結，各自用不同顏色醒目標示。"""
+    """側邊欄最上方：三個新系統連結。白底卡片，左側色條保留各系統的識別色。"""
     st.markdown("#### ⭐ 三大新系統操作手冊")
     for i, s in enumerate(NEW_SYSTEMS, start=1):
         st.markdown(
-            f'<a href="{s["url"]}" target="_blank" rel="noopener" style="text-decoration:none; color:#fff;">'
-            f'<div style="background:{s["color"]}; color:#fff; padding:0.55rem 0.8rem; border-radius:8px; '
-            f'margin-bottom:0.45rem; font-weight:700; font-size:0.92rem; line-height:1.35; '
-            f'box-shadow:0 2px 6px rgba(0,0,0,0.18);">'
-            f'<span style="background:#fff; color:{s["color"]}; border-radius:4px; padding:0 6px; '
-            f'font-size:0.72rem; margin-right:6px;">NEW {i}</span>'
-            f'<span style="color:#fff;">{s["icon"]} {html.escape(s["short"])} ↗</span></div></a>',
+            f'<a class="pt-newsys-link" href="{s["url"]}" target="_blank" rel="noopener" '
+            f'style="--pt-accent:{s["color"]};">'
+            f'<span class="pt-newsys-tag">NEW {i}</span>{s["icon"]} {html.escape(s["short"])} ↗</a>',
             unsafe_allow_html=True,
         )
     st.caption("以上為新上線系統，操作重點在對應的業務分頁。")
 
 
 def _render_card(st, s):
-    """新系統的彩色入口卡片：名稱、一句話說明、開啟系統的按鈕。"""
+    """新系統的入口卡片：名稱、一句話說明、開啟系統的按鈕。"""
     links = (
-        f'<a href="{s["url"]}" target="_blank" rel="noopener" style="background:{s["color"]}; color:#fff; '
-        f'padding:6px 14px; border-radius:6px; font-weight:700; text-decoration:none; margin-right:8px; '
-        f'display:inline-block;">🔗 開啟{html.escape(s["link_label"])}</a>'
+        f'<a class="pt-btn pt-btn-primary" href="{s["url"]}" target="_blank" rel="noopener">'
+        f'🔗 開啟{html.escape(s["link_label"])}</a>'
     )
     if s["entry_url"]:
         links += (
-            f'<a href="{s["entry_url"]}" target="_blank" rel="noopener" style="background:#fff; color:{s["color"]}; '
-            f'border:1px solid {s["color"]}; padding:5px 14px; border-radius:6px; font-weight:700; '
-            f'text-decoration:none; display:inline-block;">{s.get("entry_icon", "🔑")} {html.escape(s["entry_label"])}</a>'
+            f'<a class="pt-btn pt-btn-secondary" href="{s["entry_url"]}" target="_blank" rel="noopener">'
+            f'{s.get("entry_icon", "🔑")} {html.escape(s["entry_label"])}</a>'
         )
     st.markdown(
-        f'<div style="background:{s["tint"]}; border:1px solid {s["color"]}; border-left:8px solid {s["color"]}; '
-        f'border-radius:10px; padding:0.9rem 1.2rem; margin:0.4rem 0 0.6rem 0;">'
-        f'<span style="background:{s["color"]}; color:#fff; border-radius:4px; padding:1px 8px; font-size:0.78rem; '
-        f'font-weight:700; margin-right:8px;">🆕 新系統</span>'
-        f'<span style="font-size:1.15rem; font-weight:800; color:{s["color"]};">{s["icon"]} {html.escape(s["name"])}</span>'
-        f'<div style="color:#475569; font-size:0.92rem; margin:0.35rem 0 0.6rem 0;">{html.escape(s["summary"])}</div>'
+        f'<div class="pt-newsys-card" style="--pt-accent:{s["color"]};">'
+        f'<span class="pt-newsys-tag">🆕 新系統</span>'
+        f'<span class="pt-newsys-name">{s["icon"]} {html.escape(s["name"])}</span>'
+        f'<div class="pt-newsys-summary">{html.escape(s["summary"])}</div>'
         f'{links}</div>',
         unsafe_allow_html=True,
     )
@@ -124,14 +116,12 @@ def _render_card(st, s):
 def _render_steps(st, s):
     for n, step in enumerate(s["steps"], start=1):
         st.markdown(
-            f'<div style="margin:0.25rem 0;"><span style="background:{s["color"]}; color:#fff; border-radius:50%; '
-            f'display:inline-block; width:1.5rem; height:1.5rem; text-align:center; line-height:1.5rem; '
-            f'font-size:0.8rem; font-weight:700; margin-right:0.5rem;">{n}</span>{_bold(step)}</div>',
+            f'<div style="margin:0.25rem 0;"><span class="pt-step-num">{n}</span>{_bold(step)}</div>',
             unsafe_allow_html=True,
         )
     if s["note"]:
         st.markdown(
-            f'<div style="background:#fef3c7; border:1px solid #fde68a; color:#92400e; border-radius:6px; '
+            f'<div style="background:#fef3c7; border:1px solid #fde68a; color:#92400e; border-radius:8px; '
             f'padding:0.5rem 0.8rem; margin-top:0.6rem; font-weight:600;">⚠️ {html.escape(s["note"])}</div>',
             unsafe_allow_html=True,
         )
