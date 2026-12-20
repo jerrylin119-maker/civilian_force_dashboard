@@ -5,12 +5,23 @@
 """
 from __future__ import annotations
 
+from html import escape
+
 import streamlit as st
 
 import portal_accounts as pa
+from styles import portal_theme as theme
 
 _READONLY_SCOPE = ["https://www.googleapis.com/auth/spreadsheets.readonly"]
 _MISSING_SSO_NOTE = "尚未設定 SSO_SHARED_SECRET，暫時無法帶入登入狀態。請與業務科聯繫。"
+
+# 入口卡片上的圖示與一句話說明（只影響畫面；系統名稱、網址與跳轉參數仍以 portal_accounts.JUMP_TARGETS 為準）
+_SYSTEM_CARD_META = {
+    "specialty": ("🧑‍🚒", "人員專長與裝備清冊、服務證製作"),
+    "assessment": ("📝", "各單位填寫業務自評表，評核前先自我檢視"),
+    "training": ("🎯", "訓練場次填報、成果與核銷"),
+    "subsidy": ("💰", "補捐助申請、核銷規定與案件登錄"),
+}
 
 
 def load_portal_secrets() -> dict:
@@ -160,28 +171,50 @@ def _sync_google(secrets) -> bool:
     return False
 
 
+def _card_columns(count, compact):
+    """入口卡片的欄位：側邊欄一張一列，主畫面兩張一列（手機版由 CSS 自動改成單欄）。"""
+    if compact:
+        return [st.container() for _ in range(count)]
+    columns = []
+    for start in range(0, count, 2):
+        columns.extend(st.columns(2))
+    return columns[:count]
+
+
+def _system_card(key, label, compact, tag=""):
+    """一張白底入口卡片：圖示、系統名稱、簡短說明。回傳容器，按鈕由呼叫端放進去。"""
+    icon, desc = _SYSTEM_CARD_META.get(key, ("🔗", ""))
+    card = theme.card_container(f"pt-sys-{key}" + ("-side" if compact else ""))
+    if compact:  # 側邊欄很窄，只留圖示與名稱
+        desc, tag = "", ""
+    card.markdown(theme.system_card_head(icon, label, desc, tag), unsafe_allow_html=True)
+    return card
+
+
 def _render_jumps(user, secrets, compact=False):
     secret = pa.secret_text(secrets, pa.SECRET_SSO)
     training = pa.secret_text(secrets, pa.SECRET_TRAINING_URL)
-    st.markdown("#### 進入其他系統")
+    st.markdown(theme.section_title("進入其他系統"), unsafe_allow_html=True)
     st.caption("按下按鈕會另開分頁，並帶入剛剛的登入狀態。連結大約 15 分鐘內有效，請直接點，不要把網址轉傳給別人。若打不開，回到這一頁再按一次。")
     if not secret:
         st.info(_MISSING_SSO_NOTE)
     links = pa.build_jump_links(user, secret, training)
-    # 側邊欄很窄，按鈕改成上下排。
-    columns = [st.container() for _ in links] if compact else st.columns(len(links) or 1)
+    columns = _card_columns(len(links) + 1, compact)
     for column, item in zip(columns, links):
         with column:
-            if item["url"]:
-                _wide(st.link_button, item["label"], item["url"], type="primary")
-            else:
-                _wide(st.button, item["label"], disabled=True, key=f"portal_jump_off_{item['key']}")
-                if item["note"] and secret:
-                    st.caption(item["note"])
-    _render_subsidy_sso_link(user, secret)
+            with _system_card(item["key"], item["label"], compact):
+                if item["url"]:
+                    _wide(st.link_button, "進入系統 ↗", item["url"], type="primary")
+                else:
+                    _wide(st.button, "暫時無法進入", disabled=True, key=f"portal_jump_off_{item['key']}")
+                    if item["note"] and secret:
+                        st.markdown(f'<div class="pt-sys-note">{escape(item["note"])}</div>',
+                                    unsafe_allow_html=True)
+    with columns[-1]:
+        _render_subsidy_sso_link(user, secret, compact)
 
 
-def _render_subsidy_sso_link(user, secret):
+def _render_subsidy_sso_link(user, secret, compact=False):
     """登入後的補捐助按鈕：帶通行證，直接登入並打開計畫書產生器。"""
     import sso
 
@@ -192,28 +225,37 @@ def _render_subsidy_sso_link(user, secret):
         except sso.TokenError:
             url = None
     if url:
-        _wide(st.link_button, "補捐助專區（計畫書產生器）", url, type="primary")
-        st.caption("會直接以本單位的補捐助帳號登入，並打開計畫書產生器。業務科室帳號仍在補捐助頁用原帳密登入。")
+        with _system_card("subsidy", "補捐助專區", compact, tag="計畫書產生器"):
+            st.markdown('<div class="pt-sys-note">會直接以本單位的補捐助帳號登入，並打開計畫書產生器。'
+                        '業務科室帳號仍在補捐助頁用原帳密登入。</div>', unsafe_allow_html=True)
+            _wide(st.link_button, "進入計畫書產生器 ↗", url, type="primary")
     else:
-        _render_subsidy_link()
+        _render_subsidy_link(compact)
 
 
-def _render_subsidy_link():
+def _render_subsidy_link(compact=False):
     """補捐助專區不用統一登入：任何人都能瀏覽，案件登錄仍用業務科帳號在那一頁登入。"""
-    _wide(st.link_button, "補捐助專區", pa.SUBSIDY_URL)
-    st.caption("補捐助專區不需要先登入就能瀏覽；案件登錄仍用業務科的帳號密碼，在補捐助頁登入。")
+    with _system_card("subsidy", "補捐助專區", compact, tag="免登入瀏覽"):
+        st.markdown('<div class="pt-sys-note">補捐助專區不需要先登入就能瀏覽；案件登錄仍用業務科的帳號密碼，'
+                    '在補捐助頁登入。</div>', unsafe_allow_html=True)
+        _wide(st.link_button, "進入補捐助專區 ↗", pa.SUBSIDY_URL)
 
 
 def _render_jump_preview(compact=False):
     """還沒登入時先列出各系統；點了只提示要先登入，不會開出連結。"""
-    st.markdown("##### 可前往的系統" if compact else "#### 可前往的系統")
-    for item in pa.JUMP_TARGETS:
-        if _wide(st.button, item["label"], key=f"portal_jump_preview_{item['key']}"):
-            st.session_state["portal_jump_need_login"] = item["label"]
+    st.markdown(theme.section_title("可前往的系統"), unsafe_allow_html=True)
+    targets = list(pa.JUMP_TARGETS)
+    columns = _card_columns(len(targets) + 1, compact)
+    for column, item in zip(columns, targets):
+        with column:
+            with _system_card(item["key"], item["label"], compact, tag="需登入"):
+                if _wide(st.button, "登入後進入", key=f"portal_jump_preview_{item['key']}"):
+                    st.session_state["portal_jump_need_login"] = item["label"]
+    with columns[-1]:
+        _render_subsidy_link(compact)
     wanted = st.session_state.get("portal_jump_need_login")
     if wanted:
         st.warning(f"請先在上方登入，才能進入「{wanted}」。")
-    _render_subsidy_link()
 
 
 def _render_logged_in(user, secrets, compact=False):
@@ -225,10 +267,16 @@ def _render_logged_in(user, secrets, compact=False):
         pa.ROLE_ADMIN: "可以進入全部單位的系統",
     }.get(user.get("role"), "")
     who = user.get("display") or user.get("unit") or user.get("acct") or ""
-    st.success(f"已登入：{who}（{label}）。{scope}。")
+    google_line = ""
     if user.get("method") == "google" and user.get("email"):
-        st.caption(f"Google 帳號：{user['email']}")
-    _wide(st.button, "登出", key="portal_logout", on_click=_do_logout)
+        google_line = f'<span class="pt-login-scope">Google 帳號：{escape(user["email"])}</span>'
+    with theme.card_container("pt-login-card-status" + ("-side" if compact else "")):
+        st.markdown(
+            f'<div class="pt-login-status">已登入：<strong>{escape(who)}</strong>（{escape(label)}）'
+            f'<span class="pt-login-scope">{escape(scope)}。</span>{google_line}</div>',
+            unsafe_allow_html=True,
+        )
+        _wide(st.button, "登出", key="portal_logout", on_click=_do_logout)
     _render_jumps(user, secrets, compact)
 
 
@@ -262,10 +310,9 @@ def _render_password_login(secrets, compact=False):
         st.info("帳號密碼登入尚未設定完成。設定完成後，請使用義消專長資料庫的帳號與密碼。")
         return
     with st.form("portal_password_login"):
-        left, right = (st.container(), st.container()) if compact else st.columns(2)
-        account = left.text_input("帳號", placeholder="與義消專長資料庫相同")
-        password = right.text_input("密碼", type="password")
-        submitted = st.form_submit_button("登入", type="primary")
+        account = st.text_input("帳號", placeholder="與義消專長資料庫相同")
+        password = st.text_input("密碼", type="password")
+        submitted = _wide(st.form_submit_button, "登入", type="primary")
     if not submitted:
         return
     identity, err = unified_authenticate(account, password, secrets)
@@ -278,7 +325,9 @@ def _render_password_login(secrets, compact=False):
 
 def _render_google_button(secrets):
     if pa.auth_is_ready(secrets):
-        st.caption("或")
+        st.markdown('<div class="pt-login-divider">或</div>', unsafe_allow_html=True)
+        st.markdown('<div class="pt-login-label"><span class="pt-step">G</span>Google 帳號登入</div>',
+                    unsafe_allow_html=True)
         if _wide(st.button, "用 Google 帳號登入", key="portal_google_login"):
             st.login()
         return
@@ -304,24 +353,36 @@ def render_portal_section(compact=False):
         st.warning("統一登入暫時無法顯示，請稍後再試。看板其他功能不受影響。")
 
 
+_LOGIN_TITLE = "🔐 義消系統統一登入"
+_LOGIN_LEAD = "各分隊、大隊只要在這裡登入一次，就可以進入義消專長資料庫、業務自主評核和訓練管制系統，不必各自再登入一次。"
+
+
 def _render_portal_section(compact=False):
     secrets = load_portal_secrets()
-    st.markdown("#### 🔐 義消系統統一登入" if compact else "### 🔐 義消系統統一登入")
-    st.caption(
-        "各分隊、大隊只要在這裡登入一次，就可以進入義消專長資料庫、業務自主評核和訓練管制系統，不必各自再登入一次。"
-    )
     blocked = _sync_google(secrets) if pa.auth_is_ready(secrets) else False
     user = None if blocked else st.session_state.get("portal_user")
     if user:
+        st.markdown(f"#### {_LOGIN_TITLE}" if compact else f"### {_LOGIN_TITLE}")
         _render_logged_in(user, secrets, compact)
         return
-    _render_password_login(secrets, compact)
-    _render_google_button(secrets)
+    # 白底登入卡片：上面是單位帳號密碼，下面是 Google 登入，驗證流程與原本相同。
+    # 主畫面時卡片置中（手機版由 CSS 改成單欄滿版）；側邊欄直接放。
+    middle = st.container() if compact else st.columns([1, 1.6, 1])[1]
+    with middle, theme.card_container("pt-login-card" + ("-side" if compact else "")):
+        st.markdown(
+            f'<div class="pt-login-title">{_LOGIN_TITLE}</div><p class="pt-login-lead">{_LOGIN_LEAD}</p>'
+            '<div class="pt-login-label"><span class="pt-step">1</span>單位帳號登入</div>',
+            unsafe_allow_html=True,
+        )
+        _render_password_login(secrets, compact)
+        _render_google_button(secrets)
     _render_jump_preview(compact)
 
 
 def render_sidebar_title():
     """側邊欄最上方的網站名稱。"""
+    st.markdown(f'<div class="pt-sidebar-brand"><span class="pt-brand">{theme.BRAND_LABEL}</span></div>',
+                unsafe_allow_html=True)
     st.title("民力科系統入口網站")
     st.caption("臺東縣消防局 民力運用及訓練科")
 
@@ -345,12 +406,10 @@ def render_sidebar_intro():
 
 def render_portal_page():
     st.markdown(
-        """
-        <div class="main-header">
-            <h1>🔐 臺東縣消防局民力運用及訓練科 — 義消系統統一登入</h1>
-            <p>登入一次，即可進入專長資料庫、業務自主評核與訓練管制系統</p>
-        </div>
-        """,
+        theme.header_html(
+            "臺東縣消防局民力運用及訓練科 — 義消系統統一登入",
+            "登入一次，即可進入專長資料庫、業務自主評核與訓練管制系統",
+        ),
         unsafe_allow_html=True,
     )
     render_portal_section()
