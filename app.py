@@ -2138,6 +2138,17 @@ if st.query_params.get("view", "") == "subsidy":
     render_subsidy_view()
     st.stop()
 
+# 補捐小組專用網址（?view=team）：不用帳號，只輸入補捐小組密碼，進去就是案件列表。
+TEAM_VIEW_URL = "https://civilianforcedashboard.streamlit.app/?view=team"
+if st.query_params.get("view", "") == "team":
+    st.session_state["is_admin"] = False
+    st.markdown(header_html(
+        "📋 臺東縣消防局 — 補捐助案件 補捐小組審核",
+        "業務科函文縣府後的案件 • 登記處理進度：已入案、退回修正、電話聯繫",
+    ), unsafe_allow_html=True)
+    case_pages.render_team_view()
+    st.stop()
+
 # 義消統一登入專用頁（?view=portal）。補捐助專區的案件帳號不受影響。
 if st.query_params.get("view", "") == "portal":
     portal_ui.render_portal_page()

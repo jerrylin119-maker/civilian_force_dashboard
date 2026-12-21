@@ -257,3 +257,17 @@ class DeptRuleTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TeamAccountTests(unittest.TestCase):
+    """補捐小組：專用網址只輸入密碼，用的是「補捐小組」帳號，預設密碼 0000。"""
+
+    def test_team_account_seeded_and_logs_in_with_password_only(self):
+        store = cr.MemoryStore()
+        book = ca.AccountBook(store)
+        book.ensure_seeded()
+        acct, err = book.login(ca.TEAM_LOGIN, "0000")
+        self.assertIsNotNone(acct, err)
+        self.assertEqual(acct.role, cr.ROLE_TEAM)
+        bad, err = book.login(ca.TEAM_LOGIN, "1234")
+        self.assertIsNone(bad)

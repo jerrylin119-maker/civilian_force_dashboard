@@ -202,6 +202,40 @@ def _login_box(book):
     st.rerun()
 
 
+def render_team_view():
+    """補捐小組專用網址（?view=team）：不用帳號，只輸入「補捐小組」的密碼，進去就是案件列表。"""
+    cfg = get_config()
+    if cfg is None:
+        st.info("案件登錄系統尚未啟用。")
+        return
+    try:
+        reg = get_registry(cfg)
+        book = get_accounts(reg)
+    except Exception as exc:
+        st.error(f"無法連線到案件資料：{type(exc).__name__}")
+        return
+    acct = st.session_state.get("case_user")
+    if acct is None or getattr(acct, "role", "") != cr.ROLE_TEAM:
+        st.markdown("#### 🔐 補捐小組審核")
+        st.caption("請輸入補捐小組密碼。忘記密碼請洽民力運用及訓練科。")
+        with st.form("team_login"):
+            pw = st.text_input("密碼", type="password")
+            go = st.form_submit_button("進入", type="primary")
+        if go:
+            if not pw:
+                st.error("請輸入密碼")
+                return
+            team, err = book.login(ca.TEAM_LOGIN, pw)
+            if not team:
+                st.error("密碼錯誤" if err and "密碼" in err else (err or "密碼錯誤"))
+                return
+            st.session_state.pop("portal_user", None)
+            st.session_state["case_user"] = team
+            st.rerun()
+        return
+    render_case_registry_page()
+
+
 # ---------------------------------------------------------------- 共用
 def _cases_df(cases, team=None):
     rows = []
