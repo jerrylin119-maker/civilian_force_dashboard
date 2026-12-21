@@ -271,3 +271,13 @@ class TeamAccountTests(unittest.TestCase):
         self.assertEqual(acct.role, cr.ROLE_TEAM)
         bad, err = book.login(ca.TEAM_LOGIN, "1234")
         self.assertIsNone(bad)
+
+
+class AdminLinkTests(unittest.TestCase):
+    def test_sheet_url_built_from_secrets(self):
+        import case_pages
+        self.assertEqual(case_pages.sheet_url({"spreadsheet_id": "abc123"}),
+                         "https://docs.google.com/spreadsheets/d/abc123/edit")
+        self.assertEqual(case_pages.sheet_url({"backend": "memory"}), "")
+        self.assertEqual(case_pages.sheet_url(None), "")
+        self.assertTrue(case_pages.TEAM_VIEW_URL.endswith("?view=team"))

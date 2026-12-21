@@ -2139,7 +2139,7 @@ if st.query_params.get("view", "") == "subsidy":
     st.stop()
 
 # 補捐小組專用網址（?view=team）：不用帳號，只輸入補捐小組密碼，進去就是案件列表。
-TEAM_VIEW_URL = "https://civilianforcedashboard.streamlit.app/?view=team"
+TEAM_VIEW_URL = case_pages.TEAM_VIEW_URL
 if st.query_params.get("view", "") == "team":
     st.session_state["is_admin"] = False
     st.markdown(header_html(

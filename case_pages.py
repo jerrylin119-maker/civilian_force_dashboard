@@ -433,7 +433,15 @@ def _show_team_status(reg, case):
 
 TEAM_PAGE = "📋 補捐小組審核"
 TEAM_EMPTY = "（未處理）"   # 表格裡「還沒登記」的顯示文字，存檔時視為空白
-TEAM_FILTERS = ["全部", "尚未處理", "已入案", "退回修正", "電話聯繫"]
+TEAM_DONE = "已入案"        # 選了這個就算處理完，移到「已處理」
+TEAM_TABS = ("待處理", "已處理")
+_PLAN_PREFIX = "臺東縣消防局辦理"
+
+
+def _short_plan(name):
+    """計畫名稱去掉共同開頭「臺東縣消防局辦理」，表格比較不會太寬。"""
+    name = str(name or "")
+    return name[len(_PLAN_PREFIX):] if name.startswith(_PLAN_PREFIX) else name
 
 
 def _team_rows(cases, records):
@@ -441,53 +449,59 @@ def _team_rows(cases, records):
     for c in sorted(cases, key=lambda c: c.case_no, reverse=True):
         rec = records.get(c.case_no, {})
         rows.append({
-            "案件編號": c.case_no, "處理進度": rec.get("status") or TEAM_EMPTY, "說明": rec.get("note", ""),
-            "大隊": c["battalion"], "單位": c["unit"], "計畫名稱": c["plan_name"],
-            "活動日期": c["date_start"], "總經費": cr.to_int(c["total"]), "爭取經費": cr.to_int(c["applied"]),
-            "補助款來源": c["source_detail"], "承辦科室": c["section_dept"], "申請補助發文字號": c["apply_doc_no"],
-            "科室進度": c["approve_status"], "最後更新": rec.get("time", ""),
+            "案件編號": c.case_no, "單位": c["unit"], "計畫名稱": _short_plan(c["plan_name"]),
+            "爭取經費": cr.to_int(c["applied"]), "發文字號": c["apply_doc_no"],
+            "說明": rec.get("note", ""), "處理進度": rec.get("status") or TEAM_EMPTY,
         })
     return rows
 
 
-def _page_team(reg, acct):
-    """補捐小組：只看已函文縣府的案件列表，用下拉選單登記處理進度，另可寫說明。"""
+TEAM_PASSWORD_TAB = "🔑 更改密碼"
+
+
+def _team_view(reg, book, acct):
+    """補捐小組畫面：一排按鈕切換 待處理／已處理／更改密碼。"""
     cases = _visible(reg, acct)
     records = reg.team_records()
-    st.caption("業務科函文縣府後，案件會出現在這裡。請在「處理進度」選已入案、退回修正或電話聯繫，"
-               "需要時在「說明」寫原因或聯繫對象，再按「儲存處理進度」。分隊、大隊、業務科都看得到您登記的進度。")
-    if not cases:
-        st.info("目前沒有已函文縣府的案件。")
+    done = [c for c in cases if (records.get(c.case_no) or {}).get("status") == TEAM_DONE]
+    todo = [c for c in cases if c not in done]
+    labels = {TEAM_TABS[0]: "📋 待處理", TEAM_TABS[1]: "✅ 已處理", TEAM_PASSWORD_TAB: TEAM_PASSWORD_TAB}
+    options = list(TEAM_TABS) + [TEAM_PASSWORD_TAB]
+    if st.session_state.get("team_tab") not in options:
+        st.session_state["team_tab"] = options[0]
+    tab = st.radio("補捐小組", options, horizontal=True, label_visibility="collapsed",
+                   format_func=lambda t: labels[t], key="team_tab")
+    if tab == TEAM_PASSWORD_TAB:
+        _page_password(book, acct)
         return
-    todo = [c for c in cases if not (records.get(c.case_no) or {}).get("status")]
-    back = [c for c in cases if (records.get(c.case_no) or {}).get("status") == "退回修正"]
-    m1, m2, m3 = st.columns(3)
-    m1.metric("案件數", len(cases))
-    m2.metric("尚未處理", len(todo))
-    m3.metric("退回修正", len(back))
-    pick = st.selectbox("篩選", TEAM_FILTERS, index=1 if todo else 0, key="team_filter")
-    if pick == "尚未處理":
-        show = todo
-    elif pick == "全部":
-        show = cases
-    else:
-        show = [c for c in cases if (records.get(c.case_no) or {}).get("status") == pick]
+    st.caption(f"待處理 {len(todo)} 件 ・ 已處理 {len(done)} 件")
+    _page_team(reg, acct, tab, todo if tab == TEAM_TABS[0] else done, records)
+
+
+def _page_team(reg, acct, tab, show, records):
+    """補捐小組案件表：處理進度在最後一欄用下拉選單選，選「已入案」就移到已處理。"""
     if not show:
-        st.info("沒有符合的案件。")
+        st.info("目前沒有待處理的案件。" if tab == TEAM_TABS[0] else "還沒有已入案的案件。")
         return
+    st.caption("在最後一欄「處理進度」選已入案、退回修正或電話聯繫，需要時在「說明」寫原因，再按「儲存」。"
+               "選「已入案」的案件會移到「已處理」。")
     df = pd.DataFrame(_team_rows(show, records))
-    locked = [c for c in df.columns if c not in ("處理進度", "說明")]
     edited = st.data_editor(
-        df, key=f"team_editor_{pick}", use_container_width=True, hide_index=True, disabled=locked,
+        df, key=f"team_editor_{tab}", use_container_width=True, hide_index=True,
+        height=min(38 + 35 * len(df), 38 + 35 * 10),   # 最多顯示 10 列，案件多時在表格內捲動，頁面不變長
+        disabled=[c for c in df.columns if c not in ("說明", "處理進度")],
         column_config={
+            "案件編號": st.column_config.TextColumn("案件編號", width="small"),
+            "單位": st.column_config.TextColumn("單位", width="small"),
+            "計畫名稱": st.column_config.TextColumn("計畫名稱", width="large"),
+            "爭取經費": st.column_config.NumberColumn("爭取經費", format="%d", width="small"),
+            "發文字號": st.column_config.TextColumn("發文字號", width="small"),
+            "說明": st.column_config.TextColumn("說明", width="medium", help="退回修正請寫原因；電話聯繫可寫聯繫對象與結果"),
             "處理進度": st.column_config.SelectboxColumn(
-                "處理進度", options=[TEAM_EMPTY] + [x for x in cr.TEAM_STATUS_CHOICES if x], required=True,
-                help="已入案、退回修正、電話聯繫"),
-            "說明": st.column_config.TextColumn("說明", help="退回修正請寫原因；電話聯繫可寫聯繫對象與結果"),
-            "總經費": st.column_config.NumberColumn("總經費", format="%d"),
-            "爭取經費": st.column_config.NumberColumn("爭取經費", format="%d"),
+                "處理進度", width="small", required=True,
+                options=[TEAM_EMPTY] + [x for x in cr.TEAM_STATUS_CHOICES if x]),
         })
-    if st.button("💾 儲存處理進度", type="primary", key="team_save"):
+    if st.button("💾 儲存", type="primary", key="team_save"):
         saved, errors = save_team_edits(reg, acct, df, edited)
         if errors:
             st.error("\n\n".join(errors))
@@ -761,7 +775,39 @@ def _page_password(book, acct):
         st.rerun()
 
 
+TEAM_VIEW_URL = "https://civilianforcedashboard.streamlit.app/?view=team"
+
+
+def sheet_url(cfg):
+    """案件登錄試算表的網址（由 Secrets 的 spreadsheet_id 組成，程式裡不寫死）。"""
+    sid = str((cfg or {}).get("spreadsheet_id") or "").strip()
+    return f"https://docs.google.com/spreadsheets/d/{sid}/edit" if sid else ""
+
+
+def _admin_links():
+    """管理者常用連結：補捐小組專用網址、案件登錄試算表。"""
+    st.markdown("#### 🔗 管理者連結")
+    c1, c2 = st.columns(2)
+    with c1:
+        st.markdown("**補捐小組專用網址**（只輸入補捐小組密碼）")
+        st.code(TEAM_VIEW_URL, language=None)
+        st.link_button("開啟補捐小組頁面", TEAM_VIEW_URL)
+        st.caption("交給補捐小組前，請先在下方重設或請小組更改「補捐小組」密碼，不要用預設密碼。")
+    with c2:
+        url = sheet_url(get_config())
+        st.markdown("**案件登錄雲端試算表**（Google 試算表）")
+        if url:
+            st.code(url, language=None)
+            st.link_button("開啟雲端試算表", url)
+            st.caption("需用有權限的 Google 帳號開啟；這個連結只在管理者頁面顯示。")
+        else:
+            st.info("目前案件登錄沒有連到 Google 試算表（Secrets 未設定 spreadsheet_id）。")
+    st.divider()
+
+
 def _page_accounts(book, acct):
+    _admin_links()
+    st.markdown("#### 🔑 帳號密碼")
     st.caption("忘記密碼時，把該帳號重設回必須立即更換的狀態。系統只存雜湊，看不到原本的密碼。"
                "請個別告知對方暫時密碼，不要寫在登入頁或群組公告。對方換完密碼之前不能使用系統。")
     accounts = book.list_accounts()
@@ -956,7 +1002,8 @@ def _suggest_admin(reg, acct, book, complete):
 
 def render_case_registry_page(pg=None):
     cfg = get_config()
-    st.markdown("### 📮 案件登錄與管制")
+    if not is_team_user():
+        st.markdown("### 📮 案件登錄與管制")
     if cfg is None:
         st.info("案件登錄系統尚未啟用。")
         return
@@ -998,14 +1045,7 @@ def render_case_registry_page(pg=None):
         st.warning("異動紀錄寫入失敗，請通知管理者。")
 
     if acct.role == cr.ROLE_TEAM:
-        team_pages = [TEAM_PAGE, "🔑 更改密碼"]
-        if st.session_state.get("case_nav") not in team_pages:
-            st.session_state["case_nav"] = team_pages[0]
-        nav = st.radio("案件系統", team_pages, horizontal=True, label_visibility="collapsed", key="case_nav")
-        if nav == TEAM_PAGE:
-            _page_team(reg, acct)
-        else:
-            _page_password(book, acct)
+        _team_view(reg, book, acct)
         return
 
     pages = ["📋 案件總表"]
