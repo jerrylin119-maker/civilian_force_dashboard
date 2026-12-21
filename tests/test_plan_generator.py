@@ -469,7 +469,7 @@ class AppLoaderTests(unittest.TestCase):
                 source_label="議員建議補助款",
             )
             self.assertEqual(items[0]["subsidy"], 1000)
-            self.assertEqual(loaded.MODULE_REVISION, 14)
+            self.assertEqual(loaded.MODULE_REVISION, 15)
         finally:
             import importlib
             importlib.reload(live)
@@ -488,7 +488,7 @@ class AutofillMealGiftTests(unittest.TestCase):
     def test_note_says_per_person_only_when_qty_equals_headcount(self):
         self.assertEqual(pg.auto_qty_note("便當", 30, "份", 30), "每人1份，共30份")
         self.assertEqual(pg.auto_qty_note("便當", 35, "份", 30), "共35份")
-        self.assertEqual(pg.auto_qty_note("便餐", 5, "桌", 30), "每桌以六人計，共5桌")
+        self.assertEqual(pg.auto_qty_note("便餐", 5, "桌", 30), "每桌以十人計，共5桌")
         self.assertEqual(pg.auto_qty_note("紀念品", 0, "個", 30), "")
 
     def test_auto_note_never_counts_as_explaining_extra_headcount(self):
@@ -499,7 +499,7 @@ class AutofillMealGiftTests(unittest.TestCase):
         rows, changed, snap = pg.autofill_rows([self._row("餐費", "便餐", 5)], None, 30)
         self.assertTrue(changed)
         self.assertEqual(rows[0]["單位"], "桌")
-        self.assertEqual(rows[0]["數量說明"], "每桌以六人計，共5桌")
+        self.assertEqual(rows[0]["數量說明"], "每桌以十人計，共5桌")
         rows, changed, _ = pg.autofill_rows(rows, snap, 30)
         self.assertFalse(changed)
 
@@ -508,7 +508,7 @@ class AutofillMealGiftTests(unittest.TestCase):
         rows, changed, _ = pg.autofill_rows([self._row("餐費", "便餐", 30, "份", "每人1份，共30份")], snap, 30)
         self.assertTrue(changed)
         self.assertEqual(rows[0]["單位"], "桌")
-        self.assertEqual(rows[0]["數量說明"], "每桌以六人計，共30桌")
+        self.assertEqual(rows[0]["數量說明"], "每桌以十人計，共30桌")
 
     def test_note_follows_quantity_but_manual_note_is_kept(self):
         rows, _, snap = pg.autofill_rows([self._row("紀念品", "宣導品", 30)], None, 30)

@@ -26,7 +26,7 @@ from subsidy_check import (
 
 # app.py 用這個數字判斷記憶體裡的模組是不是舊版。Streamlit Cloud 重新部署時
 # 常常只重跑 app.py，sys.modules 仍留著上一版 plan_generator。
-MODULE_REVISION = 14
+MODULE_REVISION = 15
 
 PLAN_TYPES = {
     "training": {
@@ -1262,7 +1262,7 @@ def auto_qty_note(name, qty, unit, people):
     if qty <= 0 or not unit:
         return ""
     if unit in ("桌", "席"):
-        return f"每桌以六人計，共{qty}{unit}"
+        return f"每桌以十人計，共{qty}{unit}"
     if name in ("便當", "便餐", "宣導品", "紀念品") and people and qty == people:
         return f"每人1{unit}，共{qty}{unit}"
     return f"共{qty}{unit}"
@@ -1343,8 +1343,9 @@ _MEAL_NAME = re.compile(r"便當|餐盒|午餐|中餐|晚餐|早餐|餐")
 _DRINK_NAME = re.compile(r"礦泉水|飲用水|瓶裝水|茶|飲料|果汁|咖啡|運動飲")
 _GOODS_NAME = re.compile(r"毛巾|帽|袋|資料夾|筆記|文具|識別證|名牌|貼紙|手冊|背心|雨衣")
 _MEAL_UNITS = ("份", "個", "人", "盒", "客", "組")
-_TABLE_UNITS = ("桌", "席")          # 桌餐：每桌人數不一（6～10 人），以最少 6 人估，只提醒、明顯離譜才算不符
-_PEOPLE_PER_TABLE = 6
+_TABLE_UNITS = ("桌", "席")          # 桌餐：每桌以 10 人計，桌數多 10% 以內視為餘裕
+_PEOPLE_PER_TABLE = 10
+_TABLE_SLACK = 1.1
 _DRINK_UNITS = ("瓶", "罐", "杯")
 _GOODS_UNITS = ("個", "條", "件", "本", "支", "份", "組", "頂", "張", "套", "雙")
 
@@ -1362,10 +1363,11 @@ def _quantity_findings(ctx):
     if ctx.plan_type == "equipment":
         return []
     roster_n = len([r for r in ctx.roster if str(r.get("name") or "").strip()])
-    people = roster_n or int(ctx.headcount or 0)
+    head_n = int(ctx.headcount or 0)
+    people = max(roster_n, head_n)       # 名冊可能只填了一部分，取名冊與參加人數較大者
     if people <= 0:
         return []
-    basis = f"名冊 {roster_n} 人" if roster_n else f"參加人數 {people} 人"
+    basis = f"名冊 {roster_n} 人" if roster_n >= head_n else f"參加人數 {people} 人"
     days = ctx.days
     out, lines = [], []
     for i in ctx.items:
@@ -1379,8 +1381,8 @@ def _quantity_findings(ctx):
             row_days = 1 if re.search(r"\d+年\d+月\d+日", use) else days     # 下拉選單選了某一天，就只算那一天
             if unit in _TABLE_UNITS:
                 exact = _ceil(people * row_days * per / _PEOPLE_PER_TABLE)
-                how = f"{basis}、{row_days} 天、每人每天 {label}、每{unit}以 {_PEOPLE_PER_TABLE} 人估"
-                slack = 2.0
+                how = f"{basis}、{row_days} 天、每人每天 {label}、每{unit}以 {_PEOPLE_PER_TABLE} 人計"
+                slack = _TABLE_SLACK
             else:
                 exact = people * row_days * per
                 how = f"{basis}、{row_days} 天、每人每天 {label}"
@@ -1393,7 +1395,7 @@ def _quantity_findings(ctx):
             how = f"{basis}、每人 1 {unit}（含約 20% 備品）"
         else:
             continue
-        limit = max(exact, _ceil(exact * slack))
+        limit = max(exact, _ceil(exact * slack - 1e-9))
         lines.append(f"「{name}」{int(qty)} {unit}（基準 {exact}）：{how}")
         if qty <= exact:
             continue
@@ -1402,6 +1404,10 @@ def _quantity_findings(ctx):
         if noted:
             out.append(Finding(OK, f"「{name}」數量超過人數基準，已於用途說明註明來源",
                                f"{int(qty)} {unit}，{how}，基準 {exact}；用途說明：{use}"))
+            continue
+        if qty <= limit and unit in _TABLE_UNITS:
+            out.append(Finding(OK, f"「{name}」桌數在 10% 餘裕內",
+                               f"{int(qty)} {unit}，{how}，基準 {exact}，上限 {limit}（多 10% 作為餘裕）。"))
             continue
         if qty <= limit:
             out.append(_issue(

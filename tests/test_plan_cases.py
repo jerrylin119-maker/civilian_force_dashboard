@@ -42,7 +42,7 @@ class ActivityTypeTests(unittest.TestCase):
         self.assertIn("activity", pg.PLAN_TYPES)
         self.assertEqual(pg.PLAN_TYPES["training"]["audience_label"], "參訓對象")
         self.assertEqual(pg.PLAN_TYPES["activity"]["audience_label"], "參加對象")
-        self.assertEqual(pg.MODULE_REVISION, 14)
+        self.assertEqual(pg.MODULE_REVISION, 15)
 
     def test_activity_sections_use_activity_wording_and_skip_award(self):
         ctx = _activity(purpose="表彰績優人員", method="（一）績優表揚。\n（二）頒獎。")
@@ -190,10 +190,14 @@ class HistoricalCaseTests(unittest.TestCase):
             self.assertEqual(sum(i["subsidy"] for i in ctx.items), subsidy, key)
 
     def test_each_case_passes_without_errors_and_exports(self):
+        # 這兩案的原始資料桌數超過「每桌 10 人、多 10%」且沒寫人數來源，保留原貌當作提醒範例，
+        # 只允許出現桌餐這一項紅字（辦理單位應詳實列出參加人數）。
+        table_meal_examples = {"rehab_bls", "award_dinner"}
         for key in CASE_KEYS:
             ctx = pg.case_context(key, TODAY)
             errors = _titles(pg.check_plan(ctx, today=TODAY), pg.ERROR)
-            self.assertEqual(errors, [], key)
+            expected = ["「便餐」數量與人數不相符"] if key in table_meal_examples else []
+            self.assertEqual(errors, expected, key)
             self.assertGreater(len(pg.build_docx(ctx)), 1000)
             self.assertGreater(len(pg.build_xlsx(ctx)), 1000)
             self.assertEqual(ctx.plan_type, pg.case_inputs(key, TODAY)["plan_type"])
@@ -563,12 +567,33 @@ class QuantityAndCaseNumberTests(unittest.TestCase):
         self.assertEqual(pg._meals_in("早餐、午餐及晚餐")[0], 3)
         self.assertEqual(pg._meals_in("便當")[0], 1)
 
-    def test_roster_count_takes_priority_over_headcount(self):
+    def test_uses_larger_of_roster_and_headcount(self):
+        """名冊可能只填了一部分，人數取名冊與參加人數較大者。"""
         roster = [{"unit": "x", "title": "y", "name": f"人{n}"} for n in range(10)]
         ctx = self._ctx(self._meal(30, "用餐"), headcount=50, roster=roster)
+        self.assertNotIn("「便當」數量與人數不相符", self._titles(ctx, pg.ERROR))
+        roster = [{"unit": "x", "title": "y", "name": f"人{n}"} for n in range(20)]
+        ctx = self._ctx(self._meal(40, "用餐"), headcount=10, roster=roster)
         self.assertIn("「便當」數量與人數不相符", self._titles(ctx, pg.ERROR))
-        self.assertIn("名冊 10 人", [f.detail for f in pg.check_plan(ctx, today=TODAY)
+        self.assertIn("名冊 20 人", [f.detail for f in pg.check_plan(ctx, today=TODAY)
                                    if f.title == "「便當」數量與人數不相符"][0])
+
+    def test_table_meal_ten_per_table_with_ten_percent_margin(self):
+        def table(qty):
+            return [{"name": "便餐", "kind": "餐費", "qty": qty, "unit": "桌", "price": 3000, "use": "午餐"}]
+        roster = [{"unit": "x", "title": "y", "name": "甲"}, {"unit": "x", "title": "y", "name": "乙"}]
+        ctx = self._ctx(table(29), headcount=290, roster=roster)            # 名冊只填 2 人，參加 290 人
+        self.assertEqual([f.title for f in pg.check_plan(ctx, today=TODAY) if "便餐" in f.title and f.level != pg.OK], [])
+        ctx = self._ctx(table(32), headcount=290)                           # 基準 29 桌，29×1.1＝31.9 進位為 32
+        self.assertIn("「便餐」桌數在 10% 餘裕內", [f.title for f in pg.check_plan(ctx, today=TODAY)])
+        ctx = self._ctx(table(33), headcount=290)
+        hit = [f for f in pg.check_plan(ctx, today=TODAY) if f.title == "「便餐」數量與人數不相符"]
+        self.assertEqual(hit[0].level, pg.ERROR)
+        self.assertIn("每桌以 10 人計，基準 29，上限約 32", hit[0].detail)
+        ctx = self._ctx(table(4), headcount=30)                             # 小規模：基準 3 桌，進位後可到 4 桌
+        self.assertIn("「便餐」桌數在 10% 餘裕內", [f.title for f in pg.check_plan(ctx, today=TODAY)])
+        ctx = self._ctx(table(5), headcount=30)
+        self.assertIn("「便餐」數量與人數不相符", [f.title for f in pg.check_plan(ctx, today=TODAY) if f.level == pg.ERROR])
 
     def test_multi_day_scales_the_allowance(self):
         data = pg.case_inputs("rehab_bls", TODAY)
@@ -618,9 +643,9 @@ class QuantityAndCaseNumberTests(unittest.TestCase):
                      {"name": "紅布條", "kind": "一般", "qty": 1, "unit": "條", "price": 1000, "use": "布條"}]
             ctx = self._ctx(items, headcount=headcount)
             return [(f.level, f.title) for f in pg.check_plan(ctx, today=TODAY) if f.title.startswith("「便餐」")]
-        self.assertEqual(table(3, 25), [])                                    # 25 人 3 桌，正常
-        self.assertEqual(table(7, 30), [(pg.WARN, "「便餐」數量比人數基準多")])   # 30 人 7 桌：提醒
-        self.assertEqual(table(30, 25), [(pg.ERROR, "「便餐」數量與人數不相符")])  # 25 人 30 桌：離譜
+        self.assertEqual(table(3, 25), [])                                    # 25 人 3 桌（每桌 10 人），正常
+        self.assertEqual(table(11, 100), [(pg.OK, "「便餐」桌數在 10% 餘裕內")])  # 100 人 11 桌：多 10% 內
+        self.assertEqual(table(7, 30), [(pg.ERROR, "「便餐」數量與人數不相符")])  # 30 人 7 桌：上限 4 桌
 
     def test_meal_use_options_follow_the_plan_dates(self):
         d1, d2 = date(2026, 12, 12), date(2026, 12, 13)
