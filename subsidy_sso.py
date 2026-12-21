@@ -38,7 +38,10 @@ SECTION_IDS = {
 
 
 def section_login_for_id(account) -> str:
+    """用補捐助自己的密碼登入的帳號：科室與少數分隊的 ttfd 帳號，以及「補捐小組」。"""
     key = ("" if account is None else str(account)).strip().casefold()
+    if ca.norm_login(account or "") == ca.TEAM_LOGIN:
+        return ca.TEAM_LOGIN
     return SECTION_IDS.get(key, "")
 
 _NONCE_LOCK = threading.Lock()

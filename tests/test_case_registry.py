@@ -496,3 +496,80 @@ class ReviewSummaryTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SubsidyTeamTests(unittest.TestCase):
+    """補捐小組：科室選「已函文縣府」後才看得到案件；登記處理進度只記狀態，不改流程。"""
+
+    def setUp(self):
+        self.store = cr.MemoryStore()
+        self.reg = cr.CaseRegistry(self.store, today=date(2026, 10, 27))
+        self.unit = acct(cr.ROLE_UNIT)
+        self.bn = acct(cr.ROLE_BATTALION, "bn", display="邱")
+        self.sec = acct(cr.ROLE_SECTION, "sec", battalion="", unit="")
+        self.team = acct(cr.ROLE_TEAM, "補捐小組", battalion="", unit="補捐小組")
+        self.no = self.reg.submit(self.unit, sample())
+        self.reg.update_stage(self.bn, self.no, "first_review", _passed_review())
+        self.reg.update_stage(self.sec, self.no, "second_review", {"received": True, "apply_doc_no": "1639"})
+
+    def _send(self):
+        self.reg.update_stage(self.sec, self.no, "reply", {"approve_status": "已函文縣府"})
+
+    def test_team_sees_only_cases_sent_to_county(self):
+        other = self.reg.submit(self.unit, sample(plan_name="臺東縣消防局辦理成功義消分隊115年度另一個訓練計畫"))
+        self.assertEqual(self.reg.visible_cases(self.team), [])
+        self._send()
+        seen = [c.case_no for c in self.reg.visible_cases(self.team)]
+        self.assertEqual(seen, [self.no])
+        self.assertNotIn(other, seen)
+        self.assertEqual(self.reg.get(self.no).status, "已函文縣府")
+        self.assertEqual(cr.pending_for(self.reg.get(self.no)), cr.ROLE_SECTION)   # 仍等科室回填核准
+        self.assertEqual(self.reg.action_cases(self.team), [])
+        for stage in cr.STAGE_SEQUENCE + ["note", "defect"]:
+            self.assertFalse(self.reg.can_edit(self.team, stage, self.reg.get(self.no)), stage)
+
+    def test_sent_to_county_synonyms_and_flow_continues(self):
+        self.reg.update_stage(self.sec, self.no, "reply", {"approve_status": "已函文到縣府"})
+        self.assertEqual(self.reg.get(self.no)["approve_status"], "已函文縣府")
+        with self.assertRaises(cr.RegistryError):                   # 還沒核准，不能核銷初審
+            self.reg.update_stage(self.bn, self.no, "settle_first", {"settle_first_result": "通過"})
+        self.reg.update_stage(self.sec, self.no, "reply", {"approve_status": "已核准"})
+        self.reg.update_stage(self.bn, self.no, "settle_first", {"settle_first_result": "通過"})
+        self.assertIn(self.no, [c.case_no for c in self.reg.visible_cases(self.team)])   # 之後的階段仍看得到
+
+    def test_set_team_status_records_and_logs_without_changing_flow(self):
+        with self.assertRaises(cr.RegistryError):                   # 還沒函文
+            self.reg.set_team_status(self.team, self.no, "已入案")
+        self._send()
+        before = self.reg.get(self.no).status
+        self.assertTrue(self.reg.set_team_status(self.team, self.no, "退回修正", "建議表缺用印"))
+        rec = self.reg.team_records()[self.no]
+        self.assertEqual((rec["status"], rec["note"], rec["by"]), ("退回修正", "建議表缺用印", "補捐小組"))
+        self.assertEqual(self.reg.get(self.no).status, before)       # 只記狀態，不改流程
+        self.assertFalse(self.reg.set_team_status(self.team, self.no, "退回修正", "建議表缺用印"))   # 沒變不寫
+        self.reg.set_team_status(self.team, self.no, "已入案", "")
+        tab = self.store.read_tab(cr.TEAM_SHEET_NAME)
+        self.assertEqual(tab[0], cr.TEAM_HEADERS)
+        self.assertEqual(len(tab), 2)                                # 同一案更新同一列
+        self.assertEqual(self.reg.team_records()[self.no]["status"], "已入案")
+        logs = [r for r in self.store.log if r[1] == self.no and r[4] == cr.TEAM_STAGE_LABEL]
+        self.assertEqual(len(logs), 2)
+        self.assertIn("處理進度：退回修正 → 已入案", logs[-1][5])
+
+    def test_set_team_status_rejects_wrong_role_and_values(self):
+        self._send()
+        for who in (self.unit, self.bn, self.sec):
+            with self.assertRaises(cr.RegistryError):
+                self.reg.set_team_status(who, self.no, "已入案")
+        with self.assertRaises(cr.RegistryError):
+            self.reg.set_team_status(self.team, self.no, "隨便寫")
+        with self.assertRaises(cr.RegistryError):
+            self.reg.set_team_status(self.team, "115-成-9999", "已入案")
+        admin = acct(cr.ROLE_SECTION, "民力訓練科", battalion="", unit="民力運用及訓練科")
+        self.assertTrue(self.reg.set_team_status(admin, self.no, "電話聯繫", "已聯絡承辦人"))
+
+    def test_team_login_uses_subsidy_password(self):
+        import subsidy_sso
+        self.assertEqual(subsidy_sso.section_login_for_id("補捐小組"), "補捐小組")
+        self.assertEqual(subsidy_sso.section_login_for_id(" 補捐小組 "), "補捐小組")
+        self.assertEqual(cr.account_menu_label(self.team), "補捐小組")

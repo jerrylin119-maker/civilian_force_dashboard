@@ -2103,6 +2103,8 @@ def render_subsidy_view():
     case_pages.render_login_status_bar(can_jump=case_pages.is_enabled())
 
     tabs = SUBSIDY_VIEW_TABS + ([CASE_TAB] if case_pages.is_enabled() else [])
+    if case_pages.is_enabled() and case_pages.is_team_user():
+        tabs = [CASE_TAB]   # 補捐小組只看案件列表
     if st.session_state.get("top_main_nav") not in tabs:
         st.session_state["top_main_nav"] = tabs[0]
     # 網址帶 &tab=generator 時，第一次進來直接開在計畫書產生器（新系統卡片的「計畫產生器」按鈕用）

@@ -9,7 +9,7 @@
 from __future__ import annotations
 
 import case_registry as cr
-from case_registry import Account, ROLE_BATTALION, ROLE_SECTION, ROLE_UNIT, _clean
+from case_registry import Account, ROLE_BATTALION, ROLE_SECTION, ROLE_TEAM, ROLE_UNIT, _clean
 
 ACCOUNT_TAB = "帳號"
 ACCOUNT_HEADERS = ["帳號", "角色", "所屬大隊", "單位", "密碼雜湊", "需更改密碼", "更新時間"]
@@ -29,6 +29,8 @@ ORG = {
     "成功大隊": ["東河分隊", "泰源分隊", "都蘭分隊", "成功分隊", "長濱分隊"],
     "大武大隊": ["達仁分隊", "大溪分隊", "金峰分隊", "太麻里分隊", "大武分隊"],
 }
+# 補捐小組：一個共用帳號，科室函文縣府後審核（只看案件列表、填處理進度）
+TEAM_LOGIN = "補捐小組"
 # 有帳號的科室：帳號名稱 -> 寫進「承辦科室」欄的全名
 SECTIONS = {
     "民力訓練科": "民力運用及訓練科",
@@ -52,6 +54,7 @@ def default_accounts():
         out.append({"login": bn, "role": ROLE_BATTALION, "battalion": bn, "unit": ""})
         out += [{"login": u, "role": ROLE_UNIT, "battalion": bn, "unit": u} for u in units]
     out += [{"login": k, "role": ROLE_SECTION, "battalion": "", "unit": v} for k, v in SECTIONS.items()]
+    out.append({"login": TEAM_LOGIN, "role": ROLE_TEAM, "battalion": "", "unit": TEAM_LOGIN})
     return out
 
 

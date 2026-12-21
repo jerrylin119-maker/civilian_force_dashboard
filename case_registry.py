@@ -49,7 +49,14 @@ MANUAL_EXTRA_CHECKS = (
 ROLE_UNIT = "unit"            # 分隊承辦人
 ROLE_BATTALION = "battalion"  # 大隊
 ROLE_SECTION = "section"      # 業務科室
-ROLE_LABELS = {ROLE_UNIT: "分隊", ROLE_BATTALION: "大隊", ROLE_SECTION: "業務科室"}
+ROLE_TEAM = "team"            # 補捐小組：科室函文縣府後審核，只看案件列表、填處理進度
+ROLE_LABELS = {ROLE_UNIT: "分隊", ROLE_BATTALION: "大隊", ROLE_SECTION: "業務科室", ROLE_TEAM: "補捐小組"}
+
+# 補捐小組的處理進度另存「補捐小組」工作表，不動案件主表的 33 欄。只記狀態，不改案件流程。
+TEAM_SHEET_NAME = "補捐小組"
+TEAM_HEADERS = ["案件編號", "處理進度", "說明", "處理人", "更新時間"]
+TEAM_STATUS_CHOICES = ("", "已入案", "退回修正", "電話聯繫")
+TEAM_STAGE_LABEL = "補捐小組審核"
 
 # 欄位：key -> (欄位位置 0 起算, 標題開頭, 階段)
 # 「標題開頭」只用來核對，取標題去掉空白後的前幾個字即可。
@@ -133,9 +140,11 @@ FIRST_REVIEW_RESULTS =["通過", "退回分隊修正"]
 PURPOSES = ["設備費", "活動費"]
 # 核准進度、核銷進度改成固定選項，避免自由輸入（例如「核准」「已函文」）讓流程卡住。
 # 空白代表還沒填。既有的自由文字若不是下面的同義詞，會保留原值、不自動推進。
-APPROVE_STATUS_CHOICES = ("", "審核中", "已核准", "未獲補助")
+APPROVE_STATUS_CHOICES = ("", "已函文縣府", "審核中", "已核准", "未獲補助")
+SENT_TO_COUNTY = "已函文縣府"   # 科室選這個，案件就進入補捐小組審核階段
 SETTLE_STATUS_CHOICES = ("", "辦理中", "已函發")
-APPROVE_SYNONYMS = {"已核准": "已核准", "核准": "已核准"}
+APPROVE_SYNONYMS = {"已核准": "已核准", "核准": "已核准", "已函文到縣府": SENT_TO_COUNTY, "已函縣府": SENT_TO_COUNTY,
+                    "已函文縣府": SENT_TO_COUNTY}
 SETTLE_SYNONYMS = {"已函發": "已函發", "已函文": "已函發"}
 
 BATTALION_CODES = {
@@ -214,6 +223,11 @@ def stage_is_locked(case, stage):
         return False
     idx = STAGE_SEQUENCE.index(stage)
     return any(_stage_has_progress(case, later) for later in STAGE_SEQUENCE[idx + 1:])
+
+
+def in_team_stage(case):
+    """案件是否已進入（或走過）補捐小組審核：科室在「補助單位核准進度」選了已函文縣府或之後的進度。"""
+    return bool(_clean(case["approve_status"]))
 
 
 def known_unit_battalion(unit):
@@ -318,6 +332,8 @@ def account_menu_label(account):
     """登入清單與頁首用的單位名稱。"""
     if account.role == ROLE_SECTION:
         return f"科室｜{account.login}"
+    if account.role == ROLE_TEAM:
+        return account.login
     if account.role == ROLE_BATTALION:
         return f"大隊｜{account.login}"
     if account.battalion:
@@ -750,6 +766,8 @@ class CaseRegistry:
             return case["unit"] == account.unit and case["battalion"] == account.battalion
         if account.role == ROLE_BATTALION:
             return case["battalion"] == account.battalion
+        if account.role == ROLE_TEAM:
+            return in_team_stage(case)
         dept = _clean(case["section_dept"])
         return not dept or dept == account.unit
 
@@ -758,6 +776,8 @@ class CaseRegistry:
 
     def is_mine(self, account, case):
         """這件案子現在是否輪到這個帳號處理（用於「輪到我處理」）。"""
+        if account.role == ROLE_TEAM:
+            return False
         if cr_pending(case) != account.role:
             return False
         if account.role == ROLE_SECTION:
@@ -1084,6 +1104,58 @@ class CaseRegistry:
             self.store.write_cells(case.row_no, cells)
         self._log(account, case_no, "submit", diff, "分隊修正")
         return diff
+
+    # ---- 補捐小組
+    def team_records(self):
+        """{案件編號: {"status", "note", "by", "time"}}。讀不到工作表時回傳空字典。"""
+        out = {}
+        try:
+            rows = self.store.read_tab(TEAM_SHEET_NAME)
+        except Exception:
+            return out
+        for r in rows[1:]:
+            r = list(r) + [""] * (len(TEAM_HEADERS) - len(r))
+            no = _clean(r[0])
+            if no:
+                out[no] = {"status": _clean(r[1]), "note": _clean(r[2]), "by": _clean(r[3]), "time": _clean(r[4])}
+        return out
+
+    def set_team_status(self, account, case_no, status, note=""):
+        """補捐小組（或民力訓練科）登記處理進度與說明。只記狀態，不改案件主表與流程。"""
+        if account is None or not (account.role == ROLE_TEAM or getattr(account, "is_admin", False)):
+            raise RegistryError("只有補捐小組可以登記處理進度")
+        _require_password_changed(account)
+        case = self.get(case_no)
+        if case is None:
+            raise RegistryError(f"找不到案件 {case_no}")
+        if not in_team_stage(case):
+            raise RegistryError("這件案子業務科還沒函文縣府，還不能登記補捐小組處理進度")
+        status = _clean(status)
+        if status not in TEAM_STATUS_CHOICES:
+            raise RegistryError("處理進度請從清單選擇（" + "、".join(x for x in TEAM_STATUS_CHOICES if x) + "）")
+        note = _clean(note)
+        old = self.team_records().get(case_no, {})
+        if old.get("status", "") == status and old.get("note", "") == note:
+            return False
+        row = [case_no, status, note, account.login, now_text()]
+        rows = self.store.read_tab(TEAM_SHEET_NAME)
+        for i, existing in enumerate(rows[1:], start=2):
+            if existing and _clean(existing[0]) == case_no:
+                self.store.update_tab_cells(TEAM_SHEET_NAME, i, {j: row[j] for j in range(len(row))})
+                break
+        else:
+            self.store.append_tab_rows(TEAM_SHEET_NAME, TEAM_HEADERS, [row])
+        parts = []
+        if old.get("status", "") != status:
+            parts.append(f"處理進度：{old.get('status', '')} → {status}")
+        if old.get("note", "") != note:
+            parts.append(f"說明：{old.get('note', '')} → {note}")
+        try:
+            self.store.append_log([now_text(), case_no, account.login, ROLE_LABELS[account.role],
+                                   TEAM_STAGE_LABEL, "；".join(parts), ""])
+        except Exception:
+            self.log_failed = True
+        return True
 
     # ---- 紀錄
     def log_event(self, account, stage, text, source=""):

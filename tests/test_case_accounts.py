@@ -36,9 +36,9 @@ class AccountTests(unittest.TestCase):
     def test_org_counts_and_names(self):
         accts = ca.default_accounts()
         by_role = {r: [a for a in accts if a["role"] == r] for r in cr.ROLE_LABELS}
-        self.assertEqual((len(by_role[cr.ROLE_BATTALION]), len(by_role[cr.ROLE_UNIT]), len(by_role[cr.ROLE_SECTION])),
-                         (4, 27, 6))
-        self.assertEqual(len({a["login"] for a in accts}), 37)          # 帳號名稱不重複
+        self.assertEqual((len(by_role[cr.ROLE_BATTALION]), len(by_role[cr.ROLE_UNIT]), len(by_role[cr.ROLE_SECTION]),
+                          len(by_role[cr.ROLE_TEAM])), (4, 27, 6, 1))
+        self.assertEqual(len({a["login"] for a in accts}), 38)          # 帳號名稱不重複（含補捐小組）
         for a in by_role[cr.ROLE_UNIT]:
             self.assertIn(a["battalion"], cr.BATTALION_CODES)           # 每個分隊都對得到合法的大隊
         for no_account in ("救災救護指揮中心", "災害管理科", "人事室", "會計室", "政風室", "科技救災分隊", "安檢隊"):
@@ -47,17 +47,17 @@ class AccountTests(unittest.TestCase):
     def test_seeded_tab_stores_hashes_not_plaintext(self):
         rows = self.store.read_tab(ca.ACCOUNT_TAB)
         self.assertEqual(rows[0], ca.ACCOUNT_HEADERS)
-        self.assertEqual(len(rows), 38)
+        self.assertEqual(len(rows), 39)
         self.assertTrue(all("0000" not in r[4] or "$" in r[4] for r in rows[1:]))
         self.assertTrue(all(r[4].count("$") == 1 and len(r[4]) > 40 for r in rows[1:]))
         self.assertTrue(all(r[5] == "TRUE" for r in rows[1:]))
 
     def test_seeding_is_idempotent_and_adds_only_missing(self):
         self.assertEqual(self.book.ensure_seeded(), 0)
-        self.assertEqual(len(self.store.read_tab(ca.ACCOUNT_TAB)), 38)
+        self.assertEqual(len(self.store.read_tab(ca.ACCOUNT_TAB)), 39)
         del self.store.tabs[ca.ACCOUNT_TAB][5]                         # 少一個帳號
         self.assertEqual(self.book.ensure_seeded(), 1)
-        self.assertEqual(len(self.store.read_tab(ca.ACCOUNT_TAB)), 38)
+        self.assertEqual(len(self.store.read_tab(ca.ACCOUNT_TAB)), 39)
 
     def test_login_by_name_with_default_password(self):
         a = self.book.authenticate("成功分隊", "0000")
@@ -101,9 +101,10 @@ class AccountTests(unittest.TestCase):
 
     def test_list_accounts_order(self):
         names = [a.login for a in self.book.list_accounts()]
-        self.assertEqual(len(names), 37)
+        self.assertEqual(len(names), 38)
         self.assertEqual(names[0], "台東大隊")
-        self.assertEqual(names[-len(ca.SECTIONS):], list(ca.SECTIONS))
+        self.assertEqual(names[-len(ca.SECTIONS) - 1:-1], list(ca.SECTIONS))
+        self.assertEqual(names[-1], ca.TEAM_LOGIN)                        # 補捐小組排在最後
         for battalion, units in ca.ORG.items():
             start = names.index(battalion)
             self.assertEqual(names[start + 1:start + 1 + len(units)], units)

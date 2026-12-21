@@ -37,7 +37,8 @@ STAGE_WIDGETS = {
                                              [""] + list(cr.SECTION_DEPTS)),
                       ("section_officer", "承辦人", "text", None),
                       ("apply_doc_no", "申請補助發文字號（多筆請換行）", "area", None)],
-    "reply": [("approve_status", "補助單位核准進度（要做核銷初審請選「已核准」）", "approve", None),
+    "reply": [("approve_status", "補助單位核准進度（函文縣府後選「已函文縣府」，案件進入補捐小組審核；要做核銷初審請選「已核准」）",
+               "approve", None),
               ("approve_no", "核准案號（或公文文號）", "area", None),
               ("approve_amount", "核准金額", "area", None), ("letter_back", "核准函是否回寄分隊", "text", None)],
     "settle_first": [("settle_first_result", "核銷初審結果", "select", [""] + cr.FIRST_REVIEW_RESULTS),
@@ -132,8 +133,9 @@ def render_login_status_bar(can_jump=False):
     left, mid, right = st.columns([5, 1.4, 1])
     badge = f"　🔔 {len(pending)} 件待處理" if pending else ""
     left.markdown(f"**👤 目前登入：{_account_label(acct)}**{badge}")
-    mid.button("💡 建議修正", key="case_header_suggest", on_click=_open_suggest,
-               help="用的時候想到可以改進的地方，都可以在這裡提出")
+    if acct.role != cr.ROLE_TEAM:
+        mid.button("💡 建議修正", key="case_header_suggest", on_click=_open_suggest,
+                   help="用的時候想到可以改進的地方，都可以在這裡提出")
     right.button("登出", key="case_header_logout", on_click=_logout_case_user)
     if not pending:
         return
@@ -142,6 +144,12 @@ def render_login_status_bar(can_jump=False):
     st.warning(f"🔔 您有 {len(pending)} 件案件待審核：{lines}{extra}")
     if can_jump:
         st.button("前往處理案件", key="case_header_jump", on_click=_open_case_queue)
+
+
+def is_team_user():
+    """目前登入的是補捐小組：補捐助專區只顯示案件列表。"""
+    acct = st.session_state.get("case_user")
+    return acct is not None and getattr(acct, "role", "") == cr.ROLE_TEAM
 
 
 def _open_case_queue():
@@ -195,12 +203,18 @@ def _login_box(book):
 
 
 # ---------------------------------------------------------------- 共用
-def _cases_df(cases):
-    return pd.DataFrame([{
-        "案件編號": c.case_no, "大隊": c["battalion"], "單位": c["unit"], "計畫名稱": c["plan_name"],
-        "活動日期": c["date_start"], "爭取經費": cr.to_int(c["applied"]), "目前狀態": c.status,
-        "輪到": cr.ROLE_LABELS.get(cr.pending_for(c), "—"),
-    } for c in cases])
+def _cases_df(cases, team=None):
+    rows = []
+    for c in cases:
+        row = {
+            "案件編號": c.case_no, "大隊": c["battalion"], "單位": c["unit"], "計畫名稱": c["plan_name"],
+            "活動日期": c["date_start"], "爭取經費": cr.to_int(c["applied"]), "目前狀態": c.status,
+            "輪到": cr.ROLE_LABELS.get(cr.pending_for(c), "—"),
+        }
+        if team is not None:
+            row["補捐小組"] = (team.get(c.case_no) or {}).get("status", "")
+        rows.append(row)
+    return pd.DataFrame(rows)
 
 
 def _visible(reg, acct):
@@ -226,7 +240,7 @@ def _page_list(reg, acct):
     if not show:
         st.info("目前沒有案件。")
         return
-    st.dataframe(_cases_df(sorted(show, key=lambda c: c.case_no, reverse=True)),
+    st.dataframe(_cases_df(sorted(show, key=lambda c: c.case_no, reverse=True), team=reg.team_records()),
                  use_container_width=True, hide_index=True)
 
 
@@ -370,6 +384,114 @@ def _stage_form(reg, acct, case, stage, expanded):
             st.rerun()
 
 
+def _show_team_status(reg, case):
+    """補捐小組登記的處理進度，給分隊、大隊、科室看（只記狀態，不改流程）。"""
+    rec = reg.team_records().get(case.case_no)
+    if not rec or not (rec.get("status") or rec.get("note")):
+        if cr.in_team_stage(case):
+            st.caption("補捐小組：尚未登記處理進度")
+        return
+    text = f"補捐小組處理進度：{rec.get('status') or '—'}（{rec.get('time', '')}）"
+    if rec.get("note"):
+        text += f"\n\n說明：{rec['note']}"
+    (st.warning if rec.get("status") == "退回修正" else st.info)(text)
+
+
+TEAM_PAGE = "📋 補捐小組審核"
+TEAM_EMPTY = "（未處理）"   # 表格裡「還沒登記」的顯示文字，存檔時視為空白
+TEAM_FILTERS = ["全部", "尚未處理", "已入案", "退回修正", "電話聯繫"]
+
+
+def _team_rows(cases, records):
+    rows = []
+    for c in sorted(cases, key=lambda c: c.case_no, reverse=True):
+        rec = records.get(c.case_no, {})
+        rows.append({
+            "案件編號": c.case_no, "處理進度": rec.get("status") or TEAM_EMPTY, "說明": rec.get("note", ""),
+            "大隊": c["battalion"], "單位": c["unit"], "計畫名稱": c["plan_name"],
+            "活動日期": c["date_start"], "總經費": cr.to_int(c["total"]), "爭取經費": cr.to_int(c["applied"]),
+            "補助款來源": c["source_detail"], "承辦科室": c["section_dept"], "申請補助發文字號": c["apply_doc_no"],
+            "科室進度": c["approve_status"], "最後更新": rec.get("time", ""),
+        })
+    return rows
+
+
+def _page_team(reg, acct):
+    """補捐小組：只看已函文縣府的案件列表，用下拉選單登記處理進度，另可寫說明。"""
+    cases = _visible(reg, acct)
+    records = reg.team_records()
+    st.caption("業務科函文縣府後，案件會出現在這裡。請在「處理進度」選已入案、退回修正或電話聯繫，"
+               "需要時在「說明」寫原因或聯繫對象，再按「儲存處理進度」。分隊、大隊、業務科都看得到您登記的進度。")
+    if not cases:
+        st.info("目前沒有已函文縣府的案件。")
+        return
+    todo = [c for c in cases if not (records.get(c.case_no) or {}).get("status")]
+    back = [c for c in cases if (records.get(c.case_no) or {}).get("status") == "退回修正"]
+    m1, m2, m3 = st.columns(3)
+    m1.metric("案件數", len(cases))
+    m2.metric("尚未處理", len(todo))
+    m3.metric("退回修正", len(back))
+    pick = st.selectbox("篩選", TEAM_FILTERS, index=1 if todo else 0, key="team_filter")
+    if pick == "尚未處理":
+        show = todo
+    elif pick == "全部":
+        show = cases
+    else:
+        show = [c for c in cases if (records.get(c.case_no) or {}).get("status") == pick]
+    if not show:
+        st.info("沒有符合的案件。")
+        return
+    df = pd.DataFrame(_team_rows(show, records))
+    locked = [c for c in df.columns if c not in ("處理進度", "說明")]
+    edited = st.data_editor(
+        df, key=f"team_editor_{pick}", use_container_width=True, hide_index=True, disabled=locked,
+        column_config={
+            "處理進度": st.column_config.SelectboxColumn(
+                "處理進度", options=[TEAM_EMPTY] + [x for x in cr.TEAM_STATUS_CHOICES if x], required=True,
+                help="已入案、退回修正、電話聯繫"),
+            "說明": st.column_config.TextColumn("說明", help="退回修正請寫原因；電話聯繫可寫聯繫對象與結果"),
+            "總經費": st.column_config.NumberColumn("總經費", format="%d"),
+            "爭取經費": st.column_config.NumberColumn("爭取經費", format="%d"),
+        })
+    if st.button("💾 儲存處理進度", type="primary", key="team_save"):
+        saved, errors = save_team_edits(reg, acct, df, edited)
+        if errors:
+            st.error("\n\n".join(errors))
+        if saved:
+            st.session_state["case_flash"] = f"已儲存 {len(saved)} 件：" + "、".join(saved)
+            st.rerun()
+        elif not errors:
+            st.info("沒有變更。")
+
+
+def save_team_edits(reg, acct, before_df, after_df):
+    """比對表格前後，只把有改的列寫回。回傳 (已儲存的案號, 錯誤訊息)。"""
+    def _txt(v):
+        if v is None:
+            return ""
+        try:
+            if pd.isna(v):
+                return ""
+        except (TypeError, ValueError):
+            pass
+        text = str(v).strip()
+        return "" if text == TEAM_EMPTY else text
+
+    before = {r["案件編號"]: r for r in before_df.to_dict("records")}
+    saved, errors = [], []
+    for r in after_df.to_dict("records"):
+        old = before.get(r["案件編號"], {})
+        status, note = _txt(r.get("處理進度")), _txt(r.get("說明"))
+        if status == _txt(old.get("處理進度")) and note == _txt(old.get("說明")):
+            continue
+        try:
+            if reg.set_team_status(acct, r["案件編號"], status, note):
+                saved.append(r["案件編號"])
+        except cr.RegistryError as exc:
+            errors.append(f"{r['案件編號']}：{exc}")
+    return saved, errors
+
+
 def _show_return_reason(reg, case):
     if "退回" not in case.status:
         return
@@ -482,6 +604,7 @@ def _page_handle(reg, acct):
         f"{'🔔 ' if n in mine else ''}{n}｜{by_no[n]['unit']}｜{by_no[n]['plan_name'][:24]}｜{by_no[n].status}"))
     case = by_no[pick]
     _show_return_reason(reg, case)
+    _show_team_status(reg, case)
     _render_submission_summary(reg, acct, case)
     if acct.role == cr.ROLE_UNIT:
         if cr.pending_for(case) == cr.ROLE_UNIT:
@@ -820,8 +943,11 @@ def render_case_registry_page(pg=None):
         return
 
     top, right = st.columns([5, 1])
-    top.caption(f"登入：{acct.label}（{cr.ROLE_LABELS[acct.role]}"
-                f"{'｜' + acct.battalion if acct.battalion else ''}{'｜' + acct.unit if acct.unit else ''}）")
+    if acct.role == cr.ROLE_TEAM:
+        top.caption(f"登入：{acct.label}")
+    else:
+        top.caption(f"登入：{acct.label}（{cr.ROLE_LABELS[acct.role]}"
+                    f"{'｜' + acct.battalion if acct.battalion else ''}{'｜' + acct.unit if acct.unit else ''}）")
     if right.button("登出"):
         for k in ("case_user", "case_handoff", "case_nav"):
             st.session_state.pop(k, None)
@@ -836,6 +962,17 @@ def render_case_registry_page(pg=None):
         return
     if getattr(reg, "log_failed", False):
         st.warning("異動紀錄寫入失敗，請通知管理者。")
+
+    if acct.role == cr.ROLE_TEAM:
+        team_pages = [TEAM_PAGE, "🔑 更改密碼"]
+        if st.session_state.get("case_nav") not in team_pages:
+            st.session_state["case_nav"] = team_pages[0]
+        nav = st.radio("案件系統", team_pages, horizontal=True, label_visibility="collapsed", key="case_nav")
+        if nav == TEAM_PAGE:
+            _page_team(reg, acct)
+        else:
+            _page_password(book, acct)
+        return
 
     pages = ["📋 案件總表"]
     if acct.role in (cr.ROLE_UNIT, cr.ROLE_BATTALION):
