@@ -886,7 +886,7 @@ def render_subsidy_process_page():
         st.link_button("📲 申請單位：登錄案件基本資訊（QR Code）", sc.ONLINE_REGISTER_URL, use_container_width=True)
     with col_l2:
         st.link_button("📊 本局同仁：後台追蹤審核與撥款進度", sc.ONLINE_TRACK_URL, use_container_width=True)
-    st.caption("陳報案件時須先完成線上登錄；同一案件有不同經費來源（縣府、公所…）時，要依來源分別登錄、分案填寫。"
+    st.caption("陳報案件時須先完成線上登錄；同一計畫不論有幾個經費來源（縣府、公所…），都只登錄一案，不得拆成兩案。"
                "未完成登錄的案件，大隊初審會直接退件，業務科室也會暫緩發文。")
 
     stage = st.radio(

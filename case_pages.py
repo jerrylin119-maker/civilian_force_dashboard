@@ -260,7 +260,7 @@ def _page_new(reg, acct, pg):
         total = m1.number_input("計畫總經費概算（新臺幣）", min_value=0, step=100, value=int(data.get("total", 0)))
         applied = m2.number_input("爭取經費（新臺幣）", min_value=0, step=100, value=int(data.get("applied", 0)))
         source_kind = st.text_input("補助款來源", value=data.get("source_kind", ""))
-        source_detail = st.text_input("補助款來源細項（○○議員、○○代表、○○公所；請依來源分案填寫）",
+        source_detail = st.text_input("補助款來源細項（○○議員、○○代表、○○公所；同一計畫有多個來源請全部填在這一案）",
                                       value=data.get("source_detail", ""))
         go = st.form_submit_button("送出登錄", type="primary")
     if go:
