@@ -49,7 +49,7 @@ MANUAL_EXTRA_CHECKS = (
 # 改了案件登錄相關程式（本檔、case_accounts、case_pages、subsidy_sso、suggestions）就把這個數字加 1，
 # 並同步改 app.py 的 _CASE_MODULES_REVISION：Streamlit 重新部署後只重跑 app.py，
 # 已載入記憶體的這些模組可能還是舊版，數字對不上時 app.py 會強制重新載入。
-MODULE_REVISION = 3
+MODULE_REVISION = 5
 
 ROLE_UNIT = "unit"            # 分隊承辦人
 ROLE_BATTALION = "battalion"  # 大隊
@@ -126,10 +126,16 @@ STAGE_ROLES = {
 # 後面階段一有資料，前面階段就鎖定。備註、缺失不在這條線上。
 STAGE_SEQUENCE = ["first_review", "second_review", "reply", "settle_first", "settle_second"]
 # 前一階段要先完成才能進下一階段：階段 -> (欄位, 必須等於)
+# 補捐單位回覆進度（④）的固定選項
+SENT_TO_COUNTY = "本局已函文"          # 科室函文給補捐單位（縣府、公所、議會…）後選這個，案件進入補捐小組審核
+APPROVE_REVIEWING = "補捐單位審核中"
+APPROVED = "補捐單位已核准"             # 選這個，大隊才能做核銷初審
+NOT_GRANTED = "未獲補助（入案研議）"
+
 STAGE_PREREQ = {
     "second_review": ("first_result", "通過"),
     "reply": ("received", True),
-    "settle_first": ("approve_status", "已核准"),
+    "settle_first": ("approve_status", APPROVED),
     "settle_second": ("settle_first_result", "通過"),
 }
 
@@ -145,12 +151,13 @@ FIRST_REVIEW_RESULTS =["通過", "退回分隊修正"]
 PURPOSES = ["設備費", "活動費"]
 # 核准進度、核銷進度改成固定選項，避免自由輸入（例如「核准」「已函文」）讓流程卡住。
 # 空白代表還沒填。既有的自由文字若不是下面的同義詞，會保留原值、不自動推進。
-APPROVE_STATUS_CHOICES = ("", "已函文", "審核中", "已核准", "未獲補助")
+APPROVE_STATUS_CHOICES = ("", SENT_TO_COUNTY, APPROVE_REVIEWING, APPROVED, NOT_GRANTED)
 # 科室函文給補捐單位（縣府、公所、議會…）後選這個，案件就進入補捐小組審核階段。
-# 早期版本寫「已函文縣府」，讀到時一律視為「已函文」。
-SENT_TO_COUNTY = "已函文"
+# 早期版本的寫法（已函文縣府、已函文、審核中、已核准、未獲補助…）讀到時一律對應到上面的新選項。
 SETTLE_STATUS_CHOICES = ("", "辦理中", "已函發")
-APPROVE_SYNONYMS = {"已核准": "已核准", "核准": "已核准", "已函文到縣府": SENT_TO_COUNTY, "已函縣府": SENT_TO_COUNTY,
+APPROVE_SYNONYMS = {"已核准": APPROVED, "核准": APPROVED, "審核中": APPROVE_REVIEWING, "未獲補助": NOT_GRANTED,
+                    "未獲補助(入案研議)": NOT_GRANTED,
+                    "已函文": SENT_TO_COUNTY, "已函文到縣府": SENT_TO_COUNTY, "已函縣府": SENT_TO_COUNTY,
                     "已函文縣府": SENT_TO_COUNTY, "函文": SENT_TO_COUNTY, "已發文": SENT_TO_COUNTY}
 SETTLE_SYNONYMS = {"已函發": "已函發", "已函文": "已函發"}
 
@@ -640,8 +647,6 @@ def case_status(case):
         return "核銷退回分隊修正" if "退回" in r else f"核銷初審：{r}"
     raw_approve = _clean(case["approve_status"])
     if raw_approve:
-        if normalize_approve_status(raw_approve) == "已核准":
-            return "已核准"
         return normalize_approve_status(raw_approve)
     if _truthy(case["received"]):
         return "業務科複審中（已收件）"
@@ -678,7 +683,7 @@ def pending_for(case):
         return None
     if st.startswith("退回") or st == "核銷退回分隊修正":
         return ROLE_UNIT
-    if st == "待大隊初審" or (st == "已核准" and not _clean(case["settle_first_result"])):
+    if st == "待大隊初審" or (st == APPROVED and not _clean(case["settle_first_result"])):
         return ROLE_BATTALION
     return ROLE_SECTION
 

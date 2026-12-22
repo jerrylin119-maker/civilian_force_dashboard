@@ -130,7 +130,7 @@ class RegistryTests(unittest.TestCase):
         self.assertTrue(c["received_at"])
         self.reg.update_stage(self.sec, no, "reply", {"approve_status": "已核准", "approve_no": "115200472",
                                                       "approve_amount": "20,000"})
-        self.assertEqual(self.reg.get(no).status, "已核准")
+        self.assertEqual(self.reg.get(no).status, "補捐單位已核准")
         self.reg.update_stage(self.bn, no, "settle_first", {"settle_first_result": "通過"})
         self.assertEqual(self.reg.get(no).status, "核銷複審中")
         self.reg.update_stage(self.sec, no, "settle_second", {"settle_doc_no": "4753", "settle_amount": "20000",
@@ -312,14 +312,14 @@ class WorkflowGuardTests(unittest.TestCase):
             self.reg.update_stage(self.sec, no, "reply", {"approve_status": "隨便寫"})
         self.assertIn("清單", str(cm.exception))
         self.reg.update_stage(self.sec, no, "reply", {"approve_status": "核准"})
-        self.assertEqual(self.reg.get(no)["approve_status"], "已核准")
-        self.assertEqual(self.reg.get(no).status, "已核准")
+        self.assertEqual(self.reg.get(no)["approve_status"], "補捐單位已核准")
+        self.assertEqual(self.reg.get(no).status, "補捐單位已核准")
 
         legacy = self._receive("舊的核准")
         self.store.write_cells(self.reg.get(legacy).row_no, {cr.FIELDS["approve_status"][0]: "核准"})
         old = self.reg.get(legacy)
         self.assertEqual(old["approve_status"], "核准")
-        self.assertEqual((old.status, cr.pending_for(old)), ("已核准", cr.ROLE_BATTALION))
+        self.assertEqual((old.status, cr.pending_for(old)), ("補捐單位已核准", cr.ROLE_BATTALION))
         self.reg.update_stage(self.bn, legacy, "settle_first", {"settle_first_result": "通過"})
 
         stuck = self._receive("自由文字")
@@ -330,7 +330,7 @@ class WorkflowGuardTests(unittest.TestCase):
         self.reg.update_stage(self.sec, stuck, "reply", {"approve_status": "縣府審查中"})
         self.assertEqual(self.reg.get(stuck)["approve_status"], "縣府審查中")
         self.reg.update_stage(self.sec, stuck, "reply", {"approve_status": "已核准"})
-        self.assertEqual(self.reg.get(stuck).status, "已核准")
+        self.assertEqual(self.reg.get(stuck).status, "補捐單位已核准")
 
         self.reg.update_stage(self.bn, no, "settle_first", {"settle_first_result": "通過"})
         self.reg.update_stage(self.sec, no, "settle_second", {"settle_status": "辦理中"})
@@ -522,19 +522,20 @@ class SubsidyTeamTests(unittest.TestCase):
         seen = [c.case_no for c in self.reg.visible_cases(self.team)]
         self.assertEqual(seen, [self.no])
         self.assertNotIn(other, seen)
-        self.assertEqual(self.reg.get(self.no).status, "已函文")
+        self.assertEqual(self.reg.get(self.no).status, "本局已函文")
         self.assertEqual(cr.pending_for(self.reg.get(self.no)), cr.ROLE_SECTION)   # 仍等科室回填核准
         self.assertEqual(self.reg.action_cases(self.team), [])
         for stage in cr.STAGE_SEQUENCE + ["note", "defect"]:
             self.assertFalse(self.reg.can_edit(self.team, stage, self.reg.get(self.no)), stage)
 
     def test_sent_to_county_synonyms_and_flow_continues(self):
-        for old in ("已函文縣府", "已函文到縣府", "已函縣府"):        # 早期版本的寫法都視為「已函文」
-            self.assertEqual(cr.normalize_approve_status(old), "已函文")
-        self.assertIn("已函文", cr.APPROVE_STATUS_CHOICES)
-        self.assertNotIn("已函文縣府", cr.APPROVE_STATUS_CHOICES)
+        for old in ("已函文縣府", "已函文到縣府", "已函縣府", "已函文"):   # 早期版本的寫法都視為「本局已函文」
+            self.assertEqual(cr.normalize_approve_status(old), "本局已函文")
+        for old, new in (("審核中", "補捐單位審核中"), ("已核准", "補捐單位已核准"), ("未獲補助", "未獲補助（入案研議）")):
+            self.assertEqual(cr.normalize_approve_status(old), new)
+        self.assertEqual(cr.APPROVE_STATUS_CHOICES, ("", "本局已函文", "補捐單位審核中", "補捐單位已核准", "未獲補助（入案研議）"))
         self.reg.update_stage(self.sec, self.no, "reply", {"approve_status": "已函文到縣府"})
-        self.assertEqual(self.reg.get(self.no)["approve_status"], "已函文")
+        self.assertEqual(self.reg.get(self.no)["approve_status"], "本局已函文")
         with self.assertRaises(cr.RegistryError):                   # 還沒核准，不能核銷初審
             self.reg.update_stage(self.bn, self.no, "settle_first", {"settle_first_result": "通過"})
         self.reg.update_stage(self.sec, self.no, "reply", {"approve_status": "已核准"})
