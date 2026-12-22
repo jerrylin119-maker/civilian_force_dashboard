@@ -578,3 +578,63 @@ class SubsidyTeamTests(unittest.TestCase):
         self.assertEqual(subsidy_sso.section_login_for_id("補捐小組"), "補捐小組")
         self.assertEqual(subsidy_sso.section_login_for_id(" 補捐小組 "), "補捐小組")
         self.assertEqual(cr.account_menu_label(self.team), "補捐小組")
+
+
+class LeadUnitFlowTests(unittest.TestCase):
+    """主辦單位：登錄時直接指定；只有公所補捐由大隊主辦，③④⑥由大隊辦理；指定錯了可以轉交。"""
+
+    def setUp(self):
+        self.reg = cr.CaseRegistry(cr.MemoryStore(), today=date(2026, 10, 27))
+        self.unit = acct(cr.ROLE_UNIT)
+        self.bn = acct(cr.ROLE_BATTALION, "bn", display="邱")
+        self.other_bn = acct(cr.ROLE_BATTALION, "bn2", battalion="台東大隊", unit="")
+        self.rescue = acct(cr.ROLE_SECTION, "搶救", battalion="", unit="災害搶救科")
+        self.ems = acct(cr.ROLE_SECTION, "救護", battalion="", unit="緊急救護科")
+
+    def test_assigned_section_only_sees_and_can_transfer(self):
+        no = self.reg.submit(self.unit, sample(section_dept="緊急救護科"))
+        case = self.reg.get(no)
+        self.assertEqual(case["section_dept"], "緊急救護科")
+        self.assertFalse(self.reg.can_view(self.rescue, case))
+        self.reg.update_stage(self.bn, no, "first_review", _passed_review())
+        self.reg.update_stage(self.ems, no, "second_review", {"section_dept": "災害搶救科"})   # 轉交
+        case = self.reg.get(no)
+        self.assertTrue(self.reg.can_view(self.rescue, case))
+        self.assertFalse(self.reg.can_view(self.ems, case))
+
+    def test_battalion_led_case_is_reviewed_and_sent_by_battalion(self):
+        no = self.reg.submit(self.unit, sample(section_dept="成功大隊", source_kind="公所"))
+        self.reg.update_stage(self.bn, no, "first_review", _passed_review())
+        case = self.reg.get(no)
+        self.assertEqual(case.status, "待大隊收件")
+        self.assertEqual(cr.pending_for(case), cr.ROLE_BATTALION)
+        self.assertIn(no, [c.case_no for c in self.reg.action_cases(self.bn)])
+        self.assertFalse(self.reg.can_view(self.rescue, case))
+        with self.assertRaises(cr.RegistryError):
+            self.reg.update_stage(self.other_bn, no, "second_review", {"received": True})
+        self.reg.update_stage(self.bn, no, "second_review", {"received": True, "apply_doc_no": "成大字1"})
+        self.assertEqual(self.reg.get(no).status, "大隊複審中（已收件）")
+        self.reg.update_stage(self.bn, no, "reply", {"approve_status": cr.APPROVED})
+        self.reg.update_stage(self.bn, no, "settle_first", {"settle_first_result": "通過"})
+        self.assertEqual(cr.pending_for(self.reg.get(no)), cr.ROLE_BATTALION)
+        self.reg.update_stage(self.bn, no, "settle_second", {"settle_status": "已函發"})
+        self.assertEqual(self.reg.get(no).status, "已結案")
+
+    def test_battalion_can_hand_case_to_section_and_back_choices(self):
+        no = self.reg.submit(self.unit, sample(section_dept="成功大隊"))
+        self.reg.update_stage(self.bn, no, "first_review", _passed_review())
+        case = self.reg.get(no)
+        self.assertEqual(cr.lead_choices(case)[-1], "成功大隊")
+        self.assertNotIn("台東大隊", cr.lead_choices(case))
+        self.reg.update_stage(self.bn, no, "second_review", {"section_dept": "綜合企劃科"})
+        case = self.reg.get(no)
+        self.assertFalse(cr.battalion_led(case))
+        self.assertEqual(cr.pending_for(case), cr.ROLE_SECTION)
+
+    def test_lead_must_be_section_or_own_battalion(self):
+        with self.assertRaises(cr.RegistryError):
+            self.reg.submit(self.unit, sample(section_dept="台東大隊"))
+        with self.assertRaises(cr.RegistryError):
+            self.reg.submit(self.unit, sample(section_dept="總務科"))
+        no = self.reg.submit(self.unit, sample(plan_name="不指定"))
+        self.assertEqual(self.reg.get(no)["section_dept"], "")

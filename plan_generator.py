@@ -26,7 +26,7 @@ from subsidy_check import (
 
 # app.py 用這個數字判斷記憶體裡的模組是不是舊版。Streamlit Cloud 重新部署時
 # 常常只重跑 app.py，sys.modules 仍留著上一版 plan_generator。
-MODULE_REVISION = 15
+MODULE_REVISION = 16
 
 PLAN_TYPES = {
     "training": {
@@ -434,6 +434,7 @@ class PlanContext:
     procurement_basis: str = ""
     equipment_quote: bool = False
     equipment_review_form: bool = False
+    lead_unit: str = ""      # 主辦單位：科室（存案件系統用的名稱，例如綜合企劃科）或大隊；空白＝依系統建議
 
     # ---- 衍生值
     def __post_init__(self):
@@ -585,6 +586,7 @@ RULE_INTERNAL = "注意要點「內聘教官、助教鐘點費」"
 RULE_PROCUREMENT = "注意要點「陳報單：採購法規範（總經費逾 15 萬元）」；錯誤樣態「總經費逾 15 萬元，未敘明採購法依據或未加會政風室」"
 RULE_EQUIPMENT = "錯誤樣態「設備類案件缺廠商估價單或縣府審核表」（活動類補助款不得用於資本門）"
 RULE_PERSONAL_GEAR = "常見問答「活動費用用於採購服裝」；設備工程類捐助款不得支應採購個人服裝及裝備"
+RULE_LEAD = "注意要點「申請流程與發文單位」：只有公所補捐由大隊主辦；含縣府補助由本局權責科室主辦"
 RULE_EQUIPMENT_KIND = "注意要點「計畫書命名（設備類）」；設備類為購置設備（資本門）"
 PERSONAL_GEAR_WORDS = ("服裝", "制服", "個人裝備", "外套", "T恤", "鞋")
 # 先拿掉共同防護具與家具，再看剩下的字，避免「救生衣」「安全帽」「衣架」被當成個人服裝。
@@ -1161,6 +1163,16 @@ def check_plan(ctx, today=None):
 
     # 11. 人數與餐點、耗材數量
     f += _quantity_findings(ctx)
+
+    # 12. 主辦單位與補助來源一致（只有公所補捐由大隊主辦；含縣府補助由局本部權責科室主辦）
+    for title, detail in lead_findings(ctx):
+        f.append(_issue(
+            ERROR, title, detail,
+            rule=RULE_LEAD,
+            where="選擇主辦單位",
+            comparison=f"補助來源：{'只有公所' if only_township(ctx) else '含縣府（議員建議）'}；主辦單位：{lead_display(lead_unit(ctx)) or '（未選）'}",
+            suggestion="請在「選擇主辦單位」步驟改選正確的主辦單位。",
+        ))
     return f
 
 
@@ -1836,9 +1848,137 @@ def submission_attachments(ctx):
     return out
 
 
+# ---- 主辦單位：依業務權責分工。只有公所補捐的案件，不論類別都由大隊主辦（初審、複審、發文）。
+# 同一計畫買不同類別的器材時，以金額較高的類別決定主辦科室。
+LEAD_SECTIONS = ("民力運用及訓練科", "災害搶救科", "緊急救護科", "預防調查科", "資通作業科", "綜合企劃科")
+LEAD_BATTALIONS = ("台東大隊", "成功大隊", "關山大隊", "大武大隊")
+LEAD_UNITS = LEAD_SECTIONS + LEAD_BATTALIONS
+# 陳報單上用全銜；案件系統與帳號用的名稱不變
+LEAD_FULL_NAMES = {"綜合企劃科": "綜合企劃暨安全衛生科"}
+GENERAL_AFFAIRS = "綜合企劃暨安全衛生科"
+# 依序比對，先比到的算數（例如「無人機搜救」算資通作業科、「火災搶救宣導」算災害搶救科）
+# 各科室承辦類別（業務權責分工）
+LEAD_DUTIES = (
+    ("民力運用及訓練科", "民力研習、環境教育活動、體能訓練器材購置"),
+    ("災害搶救科", "救災專業訓練（火災搶救、山域、水域、繩索、車禍救助、特搜）、救災器材設備購置"),
+    ("緊急救護科", "救護專業訓練、救護器材設備購置"),
+    ("預防調查科", "宣導專業訓練、宣導器材購置"),
+    ("資通作業科", "資通訊專業訓練、無線電及無人機器材購置"),
+    ("綜合企劃科", "廳舍設備購置（冷氣、熱水器、電腦等）及工程類案件"),
+)
+LEAD_KEYWORDS = (
+    ("緊急救護科", ("救護", "急救", "CPR", "AED", "擔架", "頸圈", "夾板", "長背板", "創傷", "傷患")),
+    ("資通作業科", ("無線電", "對講機", "無人機", "空拍", "通訊", "資通", "網路")),
+    ("災害搶救科", ("搶救", "救援", "救助", "車禍", "車救", "特搜", "搜救", "山域", "水域", "繩索", "吊帶",
+                  "安全帶", "救生", "潛水", "破壞", "滅火", "火警", "消防衣", "呼吸器", "瞄子", "水帶", "頭盔",
+                  "防火手套", "救災")),
+    ("預防調查科", ("宣導", "防火", "預防", "住警器", "警報器", "火災調查", "防災教育")),
+    ("民力運用及訓練科", ("民力", "研習", "環境教育", "體能", "健身", "重訓", "跑步機")),
+    ("綜合企劃科", ("冷氣", "空調", "熱水器", "電腦", "筆電", "印表機", "事務機", "廳舍", "整建", "修繕", "整修",
+                  "冰箱", "洗衣機", "烘衣機", "飲水機", "除濕機", "電視", "辦公", "桌", "椅", "床", "寢具", "櫃")),
+)
+
+
+def lead_display(lead):
+    return LEAD_FULL_NAMES.get(lead, lead)
+
+
+def is_battalion_lead(lead):
+    return lead in LEAD_BATTALIONS
+
+
+def only_township(ctx):
+    """補助來源只有公所（代表建議）。"""
+    return bool(ctx.sources) and all(s["kind"] == "rep" for s in ctx.sources)
+
+
+def applicant_battalion(ctx):
+    """申請單位所屬大隊：先用登入帳號，沒有就由分隊名稱判斷。"""
+    if ctx.org_battalion in LEAD_BATTALIONS:
+        return ctx.org_battalion
+    name = _tw(ctx.org_unit or ctx.unit).replace("義消", "").replace(" ", "").replace("　", "")
+    for b in LEAD_BATTALIONS:
+        if name == b or name.startswith(b.removesuffix("大隊")) and name.endswith("大隊"):
+            return b
+    try:
+        import case_accounts
+        for b, units in case_accounts.ORG.items():
+            if name in units:
+                return b
+    except Exception:
+        pass
+    return ""
+
+
+def lead_of_text(text):
+    text = _tw(text)
+    for dept, words in LEAD_KEYWORDS:
+        if any(w in text for w in words):
+            return dept
+    return ""
+
+
+def lead_suggestion(ctx):
+    """系統建議的主辦單位，回傳 (單位, 理由)。分隊可在畫面改選。"""
+    if only_township(ctx):
+        b = applicant_battalion(ctx)
+        return b, (f"本案只有公所補捐，不論類別都由{b}主辦（初審、複審、發文）。" if b
+                   else "本案只有公所補捐，應由所屬大隊主辦，但無法判斷所屬大隊，請自行選擇。")
+    theme = lead_of_text(ctx.name) or lead_of_text(ctx.purpose)   # 先看名稱，名稱看不出來才看目的
+    if ctx.plan_type != "equipment":
+        dept = theme or "民力運用及訓練科"
+        why = (f"依活動名稱判斷屬{lead_display(dept)}業務。" if theme
+               else "活動名稱看不出專業類別，先建議民力運用及訓練科，請依業務權責確認。")
+        return dept, why
+    sums = {}
+    for item in ctx.items:
+        dept = lead_of_text(item.get("name", "")) or theme or GENERAL_AFFAIRS_KEY
+        sums[dept] = sums.get(dept, 0) + float(item.get("total") or 0)
+    if not sums:
+        dept = theme or GENERAL_AFFAIRS_KEY
+        return dept, f"依計畫名稱判斷屬{lead_display(dept)}業務。"
+    dept = max(sums, key=lambda k: sums[k])
+    parts = "、".join(f"{lead_display(k)} {v:,.0f} 元" for k, v in sorted(sums.items(), key=lambda kv: -kv[1]))
+    why = f"依器材類別金額：{parts}。同一補助案以金額較高的類別主辦。" if len(sums) > 1 else \
+        f"器材屬{lead_display(dept)}業務。"
+    return dept, why
+
+
+GENERAL_AFFAIRS_KEY = "綜合企劃科"
+
+
+def lead_unit(ctx):
+    """實際採用的主辦單位：畫面有選就用選的，否則用系統建議。"""
+    return ctx.lead_unit if ctx.lead_unit in LEAD_UNITS else lead_suggestion(ctx)[0]
+
+
+def lead_findings(ctx):
+    """主辦單位與補助來源不一致時的提醒（紅字，要改了才能定稿）。"""
+    lead = lead_unit(ctx)
+    if not ctx.sources:
+        return []
+    if not lead:
+        return [("請選擇主辦單位", "陳報單第一個敬會單位就是主辦單位，請在「選擇主辦單位」步驟選擇。")]
+    if only_township(ctx) and not is_battalion_lead(lead):
+        return [("只有公所補捐，應由大隊主辦",
+                 f"目前選的是{lead_display(lead)}。只有公所補捐的案件，不論類別都由所屬大隊主辦，請改選大隊。")]
+    if only_township(ctx) and lead != applicant_battalion(ctx) and applicant_battalion(ctx):
+        return [("主辦大隊不是申請單位所屬大隊",
+                 f"申請單位屬{applicant_battalion(ctx)}，目前選的是{lead}。")]
+    if not only_township(ctx) and is_battalion_lead(lead):
+        return [("含縣府補助，應由局本部權責科室主辦",
+                 f"目前選的是{lead}。有議員建議（縣府）補助的案件，由本局權責科室審查及發文，請改選科室。")]
+    return []
+
+
 def issuing_note(ctx):
-    """發文單位提醒：僅公所補助由大隊發文；含縣府補助由局本部權責科室發文。"""
-    if all(s["kind"] == "rep" for s in ctx.sources):
+    """發文單位提醒：僅公所補助由大隊主辦發文；含縣府補助由局本部權責科室發文。"""
+    lead = lead_unit(ctx)
+    if is_battalion_lead(lead):
+        return f"本案只有公所補助，由{lead}主辦（初審、複審、發文）。"
+    if lead:
+        return f"本案由{lead_display(lead)}主辦（審查及發文）。"
+    if only_township(ctx):
         return "本案只有公所補助，依規定由大隊發文。"
     return "本案含縣府補助（議員建議），依規定由本局權責科室發文。"
 
@@ -1899,14 +2039,18 @@ def award_text(ctx):
 
 
 def default_meet(ctx):
-    """敬會單位的預設值（可在畫面修改），比照 115 年大豐分隊陳報單：
-    活動、訓練類：民力運用及訓練科、會計室；設備類多會綜合企劃暨安全衛生科。有獎懲時最後加會人事室。"""
-    units = ["民力運用及訓練科"]
-    if ctx.plan_type == "equipment":
-        units.append("綜合企劃暨安全衛生科")
-    units.append("會計室")
+    """敬會單位的預設值（可在畫面修改）。第一個是主辦單位（負責審查及發文），
+    綜合企劃暨安全衛生科與會計室不論設備類或活動類都固定加會：
+    主辦單位（科室或○○大隊）、綜合企劃暨安全衛生科、（有獎懲加人事室）、（超過 15 萬元加政風室）、會計室。"""
+    lead = lead_unit(ctx)
+    units = [lead_display(lead) or "民力運用及訓練科"]
+    if GENERAL_AFFAIRS not in units:
+        units.append(GENERAL_AFFAIRS)
     if award_breakdown(ctx):
         units.append("人事室")
+    if ctx.total > PROCUREMENT_THRESHOLD:
+        units.append("政風室")
+    units.append("會計室")
     return "、".join(units)
 
 

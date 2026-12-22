@@ -33,8 +33,8 @@ STAGE_WIDGETS = {
     "first_review": [("first_result", "審核結果", "select", [""] + cr.FIRST_REVIEW_RESULTS),
                      ("first_by", "審核人員（留空會填您的名稱）", "text", None),
                      ("return_reason", "退回原因（選「退回分隊修正」時必填，會顯示給分隊）", "area", None)],
-    "second_review": [("received", "已收件", "bool", None), ("section_dept", "承辦科室（改成其他科室＝轉交，轉交後您就看不到這案）", "select",
-                                             [""] + list(cr.SECTION_DEPTS)),
+    "second_review": [("received", "已收件", "bool", None), ("section_dept", "承辦單位（主辦科室；只有公所補捐為所屬大隊。改選其他單位＝轉交，轉交後您就看不到這案）",
+                                             "lead", None),
                       ("section_officer", "承辦人", "text", None),
                       ("apply_doc_no", "申請補助發文字號（陳報單收文字號）（多筆請換行）", "area", None)],
     "reply": [("approve_status", "補助單位核准進度（函文給補捐單位後選「本局已函文」，案件進入補捐小組審核；要做核銷初審請選「補捐單位已核准」）",
@@ -310,6 +310,9 @@ def _page_new(reg, acct, pg):
         source_kind = st.text_input("補助款來源", value=data.get("source_kind", ""))
         source_detail = st.text_input("補助款來源細項（○○議員、○○代表、○○公所；同一計畫有多個來源請全部填在這一案）",
                                       value=data.get("source_detail", ""))
+        leads = [""] + list(cr.SECTION_DEPTS) + list(cr.BATTALIONS)
+        lead = st.selectbox("主辦單位（依業務權責選科室；只有公所補捐選所屬大隊；不確定可留空，由科室接案）", leads,
+                            index=leads.index(data.get("section_dept")) if data.get("section_dept") in leads else 0)
         go = st.form_submit_button("送出登錄", type="primary")
     if go:
         if acct.role in (cr.ROLE_UNIT, cr.ROLE_BATTALION) and acct.battalion:
@@ -320,7 +323,7 @@ def _page_new(reg, acct, pg):
             case_no = reg.submit(acct, {
                 "battalion": battalion, "unit": unit, "officer": officer, "purpose": purpose, "plan_name": plan_name,
                 "date_start": ds, "date_end": de, "total": total, "applied": applied,
-                "source_kind": source_kind, "source_detail": source_detail,
+                "source_kind": source_kind, "source_detail": source_detail, "section_dept": lead,
             }, source="計畫產生器" if hand else "手動填寫",
                detail=st.session_state.get("case_handoff_detail") if hand else None)
         except cr.RegistryError as exc:
@@ -367,6 +370,8 @@ def _review_hints(case, detail):
 def _stage_form(reg, acct, case, stage, expanded):
     widgets = STAGE_WIDGETS[stage]
     with st.expander(cr.STAGE_LABELS[stage], expanded=expanded):
+        if cr.battalion_led(case) and stage in cr.DEPT_STAGES:
+            st.caption(f"本案只有公所補捐，由{case['section_dept']}主辦（初審、複審、發文），這個階段由大隊辦理。")
         if acct.is_admin and (cr.stage_is_locked(case, stage) or (stage == "first_review" and acct.role != cr.ROLE_BATTALION)):
             st.caption("您正在以民力訓練科權限修改。儲存後會記入異動紀錄，來源為「管理者覆核」。只改這個階段，不會自動清掉後面已填的欄位。")
         with st.form(f"stage_{stage}_{case.case_no}"):
@@ -387,7 +392,11 @@ def _stage_form(reg, acct, case, stage, expanded):
                 st.caption("要選「通過」，上面每一項都要勾。沒勾的請改選「退回分隊修正」並寫原因。")
             for key, label, kind, opts in widgets:
                 cur = case[key]
-                if kind == "select":
+                if kind == "lead":
+                    opts = cr.lead_choices(case)
+                    start = cur or (acct.battalion if acct.role == cr.ROLE_BATTALION else acct.unit)
+                    vals[key] = st.selectbox(label, opts, index=opts.index(start) if start in opts else 0)
+                elif kind == "select":
                     start = cur or (acct.unit if key == "section_dept" else "")
                     vals[key] = st.selectbox(label, opts, index=opts.index(start) if start in opts else 0)
                 elif kind == "approve":
@@ -661,6 +670,7 @@ def _page_handle(reg, acct):
             st.info("這件案子目前不需要分隊處理。")
         return
     current = {"待大隊初審": "first_review", "待業務科收件": "second_review", "業務科複審中（已收件）": "reply",
+               "待大隊收件": "second_review", "大隊複審中（已收件）": "reply",
                cr.APPROVED: "settle_first", "核銷複審中": "settle_second"}.get(case.status)
     for stage in STAGE_ORDER:
         if reg.can_edit(acct, stage, case):

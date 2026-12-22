@@ -7,6 +7,7 @@ import re
 import unittest
 from datetime import date
 
+import case_registry as cr
 import plan_cases
 import plan_generator as pg
 
@@ -42,7 +43,7 @@ class ActivityTypeTests(unittest.TestCase):
         self.assertIn("activity", pg.PLAN_TYPES)
         self.assertEqual(pg.PLAN_TYPES["training"]["audience_label"], "參訓對象")
         self.assertEqual(pg.PLAN_TYPES["activity"]["audience_label"], "參加對象")
-        self.assertEqual(pg.MODULE_REVISION, 15)
+        self.assertEqual(pg.MODULE_REVISION, 16)
 
     def test_activity_sections_use_activity_wording_and_skip_award(self):
         ctx = _activity(purpose="表彰績優人員", method="（一）績優表揚。\n（二）頒獎。")
@@ -301,7 +302,7 @@ class HistoricalCaseTests(unittest.TestCase):
         self.assertIn("課程表、人員名冊、臺東縣議員建議補助活動類案件建議表及臺東縣消防局訓練安全計畫與檢核表等資料各1份。",
                       body[2])
         self.assertIn("於" + ctx.date_text, body[0])
-        self.assertEqual(pg.meet_text(ctx), "民力運用及訓練科、會計室")
+        self.assertEqual(pg.meet_text(ctx), "緊急救護科、綜合企劃暨安全衛生科、會計室")   # REHAB及BLS救護訓練 → 救護科主辦
 
 
 class MultiSourceAndEquipmentTests(unittest.TestCase):
@@ -352,8 +353,8 @@ class MultiSourceAndEquipmentTests(unittest.TestCase):
         data["sources"] = [{"kind": "rep", "names": "", "township": "", "amount": 240000}]
         ctx = pg.context_from_inputs(data, "activity")
         self.assertIn("ＯＯ公所", pg.fund_text(ctx))
-        self.assertIn("由大隊發文", pg.issuing_note(ctx))
-        self.assertIn("縣府", pg.issuing_note(pg.case_context("honor", TODAY)))
+        self.assertIn("大隊", pg.issuing_note(ctx))
+        self.assertIn("民力運用及訓練科主辦", pg.issuing_note(pg.case_context("honor", TODAY)))
 
     def test_awards_add_clause_and_personnel_office(self):
         ctx = self._mixed()
@@ -362,7 +363,7 @@ class MultiSourceAndEquipmentTests(unittest.TestCase):
         self.assertIn("（一）大隊督辦人員2名：嘉獎1次。", body)
         self.assertIn("（二）分隊承辦人員1名：嘉獎2次。", body)
         self.assertTrue(body[-1].startswith("五、陳核後"))
-        self.assertTrue(pg.meet_text(ctx).endswith("人事室"))
+        self.assertEqual(pg.meet_text(ctx).split("、")[-2:], ["人事室", "會計室"])
         self.assertNotIn("嘉獎", pg.markdown_preview(ctx))
         self.assertEqual(pg.normalize_awards([{"role": "", "count": 1, "times": 1}, {"role": "x", "count": 0, "times": 1}]), [])
 
@@ -382,7 +383,7 @@ class MultiSourceAndEquipmentTests(unittest.TestCase):
         self.assertIn("辦理本案所需行動冰箱1台、移動式發電機1台", body[1])
         self.assertTrue(body[1].endswith("（詳建議表）。"))
         self.assertIn("經費概算表、估價單、設備類案件申請審核表及臺東縣議員建議補助工程或設備類案件建議表等資料各1份。", body[2])
-        self.assertEqual(pg.meet_text(ctx), "民力運用及訓練科、綜合企劃暨安全衛生科、會計室")
+        self.assertEqual(pg.meet_text(ctx), "災害搶救科、綜合企劃暨安全衛生科、會計室")   # 救災器材金額較高
 
     def test_equipment_allows_equipment_kind_but_activity_still_rejects_it(self):
         ctx = pg.case_context("equip_rescue", TODAY)
@@ -440,7 +441,7 @@ class SubmissionFormatTests(unittest.TestCase):
         self.assertEqual(body[3], "四、本案辦理完竣相關出力人員依本局「消防專業人員獎懲標準表」規定辦理獎懲作業。")
         self.assertEqual(body[4:7], ["（一）單位主管1名：嘉獎1次。", "（二）承辦人員1名：嘉獎1次。", "（三）協辦人員2名：嘉獎1次。"])
         self.assertEqual(body[7], "五、陳核後移請業務單位依規定程序辦理後續建議表用印暨發文報府彙核等相關事宜。")
-        self.assertEqual(pg.meet_text(ctx), "民力運用及訓練科、綜合企劃暨安全衛生科、會計室、人事室")
+        self.assertEqual(pg.meet_text(ctx), "災害搶救科、綜合企劃暨安全衛生科、人事室、會計室")
         raw = pg.build_submission_docx(ctx)
         doc = Document(io.BytesIO(raw))
         sec = doc.sections[0]
@@ -456,7 +457,7 @@ class SubmissionFormatTests(unittest.TestCase):
         self.assertIn(pg.SUBMISSION_DOC_NO, text)
         self.assertEqual(t.rows[2].cells[0].text, "主旨")
         self.assertEqual(t.rows[3].cells[0].text, "陳\n報\n內\n容")
-        self.assertIn("敬會　民力運用及訓練科　綜合企劃暨安全衛生科　會計室　人事室", t.rows[3].cells[1].text)
+        self.assertIn("敬會　災害搶救科　綜合企劃暨安全衛生科　人事室　會計室", t.rows[3].cells[1].text)
         self.assertEqual(t.rows[4].cells[0].text, "敬陳\n　　局長")
         self.assertEqual([c.text for c in t.rows[5].cells], ["承辦人", "承辦人", "", "分隊長", "", "大隊長", ""])
 
@@ -797,3 +798,70 @@ class DeidentificationAndGiftTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class LeadUnitTests(unittest.TestCase):
+    """主辦單位：依業務權責；只有公所補捐由大隊主辦；同案不同類別以金額高者主辦。"""
+
+    def _equip(self, items, sources=None, unit="成功分隊", battalion="成功大隊"):
+        data = pg.case_inputs("equip_rescue", TODAY)
+        data["items"] = items
+        if sources is not None:
+            data["sources"] = sources
+        ctx = pg.context_from_inputs(data, "equipment")
+        ctx.org_battalion, ctx.org_unit, ctx.unit = battalion, unit, unit
+        return ctx
+
+    ITEMS = [{"name": "全身式吊帶", "qty": 1, "unit": "組", "price": 15000, "use": "救援", "kind": "設備購置"},
+             {"name": "冷氣", "qty": 1, "unit": "台", "price": 5000, "use": "廳舍", "kind": "設備購置"}]
+
+    def test_higher_amount_category_leads(self):
+        ctx = self._equip(self.ITEMS)
+        self.assertEqual(pg.lead_suggestion(ctx)[0], "災害搶救科")
+        self.assertTrue(pg.meet_text(ctx).startswith("災害搶救科、"))
+        ctx.lead_unit = "緊急救護科"   # 分隊改選
+        self.assertTrue(pg.meet_text(ctx).startswith("緊急救護科、"))
+
+    def test_township_only_goes_to_own_battalion_with_general_affairs(self):
+        rep = [{"kind": "rep", "names": "王大明", "township": "成功鎮公所", "amount": 20000}]
+        ctx = self._equip(self.ITEMS, rep)
+        self.assertEqual(pg.lead_unit(ctx), "成功大隊")
+        meet = pg.meet_text(ctx).split("、")
+        self.assertEqual(meet[:2], ["成功大隊", "綜合企劃暨安全衛生科"])
+        self.assertEqual(meet[-1], "會計室")
+        self.assertIn("成功大隊主辦", pg.issuing_note(ctx))
+        self.assertFalse(pg.lead_findings(ctx))
+        ctx.lead_unit = "災害搶救科"
+        self.assertIn("只有公所補捐，應由大隊主辦", [t for t, _ in pg.lead_findings(ctx)])
+        self.assertTrue(any(f.title == "只有公所補捐，應由大隊主辦" for f in pg.check_plan(ctx, today=TODAY)))
+
+    def test_county_source_cannot_be_led_by_battalion(self):
+        ctx = self._equip(self.ITEMS)
+        ctx.lead_unit = "成功大隊"
+        self.assertIn("含縣府補助，應由局本部權責科室主辦", [t for t, _ in pg.lead_findings(ctx)])
+
+    def test_battalion_order_with_award_and_procurement(self):
+        rep = [{"kind": "rep", "names": "王大明", "township": "成功鎮公所", "amount": 200000}]
+        items = [{"name": "冷氣", "qty": 10, "unit": "台", "price": 30000, "use": "廳舍", "kind": "設備購置"}]
+        ctx = self._equip(items, rep)
+        ctx.award_basis = "amount"
+        self.assertEqual(pg.meet_text(ctx), "成功大隊、綜合企劃暨安全衛生科、人事室、政風室、會計室")
+
+    def test_unit_name_finds_battalion_without_login(self):
+        rep = [{"kind": "rep", "names": "", "township": "", "amount": 20000}]
+        ctx = self._equip(self.ITEMS, rep, unit="泰源義消分隊", battalion="")
+        ctx.org_unit = ""
+        self.assertEqual(pg.lead_unit(ctx), "成功大隊")
+
+    def test_draft_carries_lead_unit(self):
+        ctx = self._equip(self.ITEMS)
+        self.assertEqual(cr.draft_from_plan(ctx)["section_dept"], "災害搶救科")
+
+
+class FixedCountersignTests(unittest.TestCase):
+    def test_activity_led_by_section_still_countersigns_general_affairs_and_accounting(self):
+        ctx = pg.case_context("honor", TODAY)
+        units = pg.meet_text(ctx).split("、")
+        self.assertEqual(units[0], "民力運用及訓練科")
+        self.assertEqual(units[1], "綜合企劃暨安全衛生科")
+        self.assertEqual(units[-1], "會計室")

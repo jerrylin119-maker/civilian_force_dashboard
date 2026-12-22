@@ -43,7 +43,7 @@ if not all(hasattr(db, _n) for _n in ("ensure_compliance_data_initialized", "get
 
 # 案件登錄相關模組也一樣：重新部署後可能還是舊版（例如階段名稱、選項沒更新）。
 # 版本號對不上就依相依順序重新載入，不必手動 Reboot app。
-_CASE_MODULES_REVISION = 5
+_CASE_MODULES_REVISION = 6
 if getattr(case_registry, "MODULE_REVISION", 0) != _CASE_MODULES_REVISION:
     import case_accounts as _ca
     import suggestions as _sg
@@ -55,7 +55,7 @@ if getattr(case_registry, "MODULE_REVISION", 0) != _CASE_MODULES_REVISION:
 
 # 與上面同一個原因：重新部署後 sys.modules 裡的 plan_generator 可能還是舊版，
 # normalize_items 沒有 subsidy 參數，計畫書產生器一載入就 TypeError。
-_PLAN_GENERATOR_REVISION = 15
+_PLAN_GENERATOR_REVISION = 16
 
 
 def load_plan_generator():
@@ -1725,7 +1725,7 @@ def _render_plan_generator_inner():
             )
         else:
             awards_df = st.session_state["plan_awards"].iloc[0:0]
-        meet = st.text_input("敬會單位（留空則依計畫類型自動帶入；總經費超過 15 萬元會自動加上政風室）",
+        meet = st.text_input("敬會單位（留空則依主辦單位自動帶入；總經費超過 15 萬元會自動加上政風室）",
                              key=f"plan_meet_{ver}",
                              placeholder="例：災害搶救科、民力運用及訓練科、人事室、會計室")
 
@@ -1822,6 +1822,30 @@ def _render_plan_generator_inner():
                 "備註": item["remark"],
             })
         st.dataframe(pd.DataFrame(alloc_rows), use_container_width=True, hide_index=True)
+
+    st.markdown("---")
+    step("選擇主辦單位")
+    lead_sugg, lead_why = pg.lead_suggestion(ctx)
+    lead_opts = ["auto"] + list(pg.LEAD_UNITS)
+
+    def _lead_label(k):
+        if k == "auto":
+            return f"系統建議：{pg.lead_display(lead_sugg)}" if lead_sugg else "系統建議：（無法判斷，請選擇）"
+        return pg.lead_display(k)
+
+    lead_pick = st.selectbox("主辦單位（陳報單第一個敬會單位，負責審查及發文）", lead_opts,
+                             format_func=_lead_label, key=f"plan_lead_{ver}")
+    ctx.lead_unit = "" if lead_pick == "auto" else lead_pick
+    st.caption(f"系統建議的理由：{lead_why}")
+    st.caption("規則：依業務權責分工決定主辦科室；同一計畫買不同類別器材時，以金額較高的類別主辦；"
+               "只有公所補捐的案件，不論類別都由所屬大隊主辦（初審、複審、發文），綜合企劃暨安全衛生科與會計室固定加會。")
+    with st.expander("各科室承辦類別"):
+        st.table(pd.DataFrame([{"科室名稱": pg.lead_display(k), "類別": v} for k, v in pg.LEAD_DUTIES]))
+    if meet.strip():
+        st.info(f"您在「陳報單設定」自行填了敬會單位（{meet.strip()}），陳報單會照您填的寫，不會自動換成主辦單位。"
+                "要依主辦單位自動帶入，請把那一欄清空。")
+    else:
+        st.caption(f"陳報單敬會：{pg.meet_text(ctx).replace('、', '　')}")
 
     st.markdown("---")
     step("規定檢查")

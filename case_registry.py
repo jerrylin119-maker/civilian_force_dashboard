@@ -49,7 +49,7 @@ MANUAL_EXTRA_CHECKS = (
 # 改了案件登錄相關程式（本檔、case_accounts、case_pages、subsidy_sso、suggestions）就把這個數字加 1，
 # 並同步改 app.py 的 _CASE_MODULES_REVISION：Streamlit 重新部署後只重跑 app.py，
 # 已載入記憶體的這些模組可能還是舊版，數字對不上時 app.py 會強制重新載入。
-MODULE_REVISION = 5
+MODULE_REVISION = 6
 
 ROLE_UNIT = "unit"            # 分隊承辦人
 ROLE_BATTALION = "battalion"  # 大隊
@@ -146,6 +146,7 @@ ADMIN_LOGINS = {"民力訓練科"}   # 重設密碼、代為初審、修改已�
 SECTION_DEPTS = ("民力運用及訓練科", "緊急救護科", "資通作業科", "災害搶救科", "預防調查科", "綜合企劃科")
 # 這些階段的資料屬於「承辦科室」，收件後只有該科室能改（民力訓練科只在階段已鎖定時能覆核）
 DEPT_STAGES = {"second_review", "reply", "settle_second", "defect"}
+# 只有公所補捐的案件由大隊主辦：「承辦科室」欄寫大隊名稱，上面這些階段改由該大隊辦理（初審、複審、發文）。
 
 FIRST_REVIEW_RESULTS =["通過", "退回分隊修正"]
 PURPOSES = ["設備費", "活動費"]
@@ -165,6 +166,17 @@ BATTALION_CODES = {
     "台東大隊": "台", "關山大隊": "關", "成功大隊": "成", "大武大隊": "武",
 }
 BATTALIONS = list(BATTALION_CODES)
+
+
+def battalion_led(case):
+    """這件案子由大隊主辦（承辦科室欄寫的是大隊）。"""
+    return case is not None and _clean(case["section_dept"]) in BATTALION_CODES
+
+
+def lead_choices(case):
+    """承辦單位可選：各科室，加上這件案子所屬的大隊。"""
+    own = _clean(case["battalion"]) if case is not None else ""
+    return [""] + list(SECTION_DEPTS) + ([own] if own in BATTALION_CODES else [])
 
 CASE_NO_RE = re.compile(r"^(\d{3})-(.)-(\d{4})$")
 
@@ -219,9 +231,10 @@ def progress_options(current, choices, normalize):
 
 
 def _stage_has_progress(case, stage):
-    """這個階段是否已經有人填過。預先放好的 FALSE 勾選方塊不算。"""
+    """這個階段是否已經有人填過。預先放好的 FALSE 勾選方塊不算。
+    承辦單位（主辦單位）登錄時就會帶入，不算③已開始，否則大隊初審會被鎖住。"""
     for key, (_idx, _head, st) in FIELDS.items():
-        if st != stage:
+        if st != stage or key == "section_dept":
             continue
         if key in BOOL_FIELDS:
             if _truthy(case[key]):
@@ -649,10 +662,10 @@ def case_status(case):
     if raw_approve:
         return normalize_approve_status(raw_approve)
     if _truthy(case["received"]):
-        return "業務科複審中（已收件）"
+        return "大隊複審中（已收件）" if battalion_led(case) else "業務科複審中（已收件）"
     fr = _clean(case["first_result"])
     if fr == "通過":
-        return "待業務科收件"
+        return "待大隊收件" if battalion_led(case) else "待業務科收件"
     if fr:
         return "退回分隊修正" if "退回" in fr else fr
     return "待大隊初審"
@@ -684,6 +697,8 @@ def pending_for(case):
     if st.startswith("退回") or st == "核銷退回分隊修正":
         return ROLE_UNIT
     if st == "待大隊初審" or (st == APPROVED and not _clean(case["settle_first_result"])):
+        return ROLE_BATTALION
+    if battalion_led(case):
         return ROLE_BATTALION
     return ROLE_SECTION
 
@@ -754,6 +769,8 @@ class CaseRegistry:
         admin = bool(getattr(account, "is_admin", False))
         locked = stage_is_locked(case, stage)
         role_ok = account.role in STAGE_ROLES.get(stage, ())
+        if account.role == ROLE_BATTALION and stage in DEPT_STAGES and battalion_led(case):
+            role_ok = True      # 大隊主辦的案件：③④⑥與缺失登記由大隊辦理
         if admin and (stage == "first_review" or locked):
             role_ok = True
         if not role_ok:
@@ -792,9 +809,9 @@ class CaseRegistry:
             return False
         if cr_pending(case) != account.role:
             return False
-        if account.role == ROLE_SECTION:
+        if account.role in (ROLE_SECTION, ROLE_BATTALION):
             return self.can_view(account, case)
-        return self.can_edit(account, "first_review" if account.role == ROLE_BATTALION else "submit", case)
+        return self.can_edit(account, "submit", case)
 
     def action_cases(self, account, cases=None):
         """輪到這個帳號處理的案件。傳入 cases 就不再讀表。"""
@@ -870,6 +887,9 @@ class CaseRegistry:
             if home and home != account.battalion:
                 raise RegistryError("承辦單位不屬於您的大隊，不能代其他大隊的分隊登錄")
         errs = self.validate_submission(data)
+        lead = _clean(data.get("section_dept"))
+        if lead and lead not in SECTION_DEPTS and lead != data.get("battalion"):
+            errs.append("主辦單位只能選科室，或案件所屬的大隊")
         if errs:
             raise RegistryError("；".join(errs))
         problems = self.check_layout()
@@ -889,6 +909,7 @@ class CaseRegistry:
                 "date_start": date_text(data.get("date_start")), "date_end": date_text(data.get("date_end")),
                 "total": to_int(data.get("total")), "applied": to_int(data.get("applied")),
                 "source_kind": _clean(data.get("source_kind")), "source_detail": data["source_detail"],
+                "section_dept": lead,
                 "case_no": case_no,
             }
             rows = self.store.read_all()
@@ -905,7 +926,7 @@ class CaseRegistry:
             if len(dupes) > 1:
                 case_no = self.next_case_no(data["battalion"], cases=[c for c in self.cases() if c.row_no != row_no])
                 self.store.write_cells(row_no, {FIELDS["case_no"][0]: case_no})
-        self._log(account, case_no, "submit", {k: vals[k] for k in ("plan_name", "applied")}, source)
+        self._log(account, case_no, "submit", {k: vals[k] for k in ("plan_name", "applied", "section_dept") if vals[k]}, source)
         if detail:
             self.save_submission_detail(case_no, detail)
         return case_no
@@ -1025,8 +1046,8 @@ class CaseRegistry:
         if bad:
             raise RegistryError("欄位不屬於這個階段：" + "、".join(sorted(bad)))
         dept_new = _clean(changes.get("section_dept"))
-        if dept_new and dept_new not in SECTION_DEPTS:
-            raise RegistryError("承辦科室不在清單內")
+        if dept_new and dept_new not in lead_choices(case):
+            raise RegistryError("承辦單位只能選科室，或案件所屬的大隊")
         clean = {}
         for k, v in changes.items():
             if k in BOOL_FIELDS:
@@ -1062,8 +1083,8 @@ class CaseRegistry:
         if stage == "second_review" and clean.get("received") == "TRUE":
             if not clean.get("received_at"):
                 clean["received_at"] = now_text()
-            if not clean.get("section_dept") and account.unit:
-                clean["section_dept"] = account.unit
+            if not clean.get("section_dept") and account.role == ROLE_SECTION and account.unit:
+                clean["section_dept"] = account.unit      # 科室收件：承辦單位寫自己（大隊主辦的案件不動）
         before = {k: case[k] for k in clean}
         diff = {k: v for k, v in clean.items() if _clean(before[k]) != v}
         log_changes = {k: f"{_clean(before[k])} → {v}" for k, v in diff.items()}
@@ -1224,7 +1245,7 @@ def draft_from_plan(ctx, officer=""):
     else:
         kind_text = "議員、公所"
     names = []
-    from plan_generator import format_councilors, _township_name  # 避免循環匯入，放函式內
+    from plan_generator import format_councilors, _township_name, lead_unit  # 避免循環匯入，放函式內
     for s in ctx.sources or []:
         if s["kind"] == "rep":
             names.append(_township_name(s))
@@ -1244,6 +1265,7 @@ def draft_from_plan(ctx, officer=""):
         "applied": int(round(ctx.subsidy)),
         "source_kind": kind_text,
         "source_detail": detail,
+        "section_dept": lead_unit(ctx),
     }
 
 
