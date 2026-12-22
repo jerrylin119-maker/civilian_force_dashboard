@@ -37,7 +37,7 @@ STAGE_WIDGETS = {
                                              [""] + list(cr.SECTION_DEPTS)),
                       ("section_officer", "承辦人", "text", None),
                       ("apply_doc_no", "申請補助發文字號（多筆請換行）", "area", None)],
-    "reply": [("approve_status", "補助單位核准進度（函文縣府後選「已函文縣府」，案件進入補捐小組審核；要做核銷初審請選「已核准」）",
+    "reply": [("approve_status", "補助單位核准進度（函文給補捐單位後選「已函文」，案件進入補捐小組審核；要做核銷初審請選「已核准」）",
                "approve", None),
               ("approve_no", "核准案號（或公文文號）", "area", None),
               ("approve_amount", "核准金額", "area", None), ("letter_back", "核准函是否回寄分隊", "text", None)],
@@ -660,7 +660,7 @@ def _page_handle(reg, acct):
         else:
             st.info("這件案子目前不需要分隊處理。")
         return
-    current = {"待大隊初審": "first_review", "待業務科收件": "second_review", "申請複審中（已收件）": "reply",
+    current = {"待大隊初審": "first_review", "待業務科收件": "second_review", "業務科複審中（已收件）": "reply",
                "已核准": "settle_first", "核銷複審中": "settle_second"}.get(case.status)
     for stage in STAGE_ORDER:
         if reg.can_edit(acct, stage, case):

@@ -2144,7 +2144,7 @@ if st.query_params.get("view", "") == "team":
     st.session_state["is_admin"] = False
     st.markdown(header_html(
         "📋 臺東縣消防局 — 補捐助案件 補捐小組審核",
-        "業務科函文縣府後的案件 • 登記處理進度：已入案、退回修正、電話聯繫",
+        "業務科已函文給補捐單位的案件 • 登記處理進度：已入案、退回修正、電話聯繫",
     ), unsafe_allow_html=True)
     case_pages.render_team_view()
     st.stop()

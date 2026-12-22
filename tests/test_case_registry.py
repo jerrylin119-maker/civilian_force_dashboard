@@ -126,7 +126,7 @@ class RegistryTests(unittest.TestCase):
         self.assertEqual((c.status, c["first_by"]), ("待業務科收件", "邱"))
         self.reg.update_stage(self.sec, no, "second_review", {"received": True, "apply_doc_no": "1639"})
         c = self.reg.get(no)
-        self.assertEqual(c.status, "申請複審中（已收件）")
+        self.assertEqual(c.status, "業務科複審中（已收件）")
         self.assertTrue(c["received_at"])
         self.reg.update_stage(self.sec, no, "reply", {"approve_status": "已核准", "approve_no": "115200472",
                                                       "approve_amount": "20,000"})
@@ -178,7 +178,7 @@ class RegistryTests(unittest.TestCase):
         no = self.reg.submit(self.unit, sample())
         self.reg.update_stage(self.bn, no, "first_review", _passed_review())
         log = self.store.read_log()
-        self.assertEqual([r["階段"] for r in log], ["① 登錄", "② 申請初審"])
+        self.assertEqual([r["階段"] for r in log], ["① 登錄", "② 大隊初審"])
         self.assertIn("初審結果：", log[1]["異動內容"])
         self.assertIn("通過", log[1]["異動內容"])
         self.assertNotIn("first_result", log[1]["異動內容"])
@@ -499,7 +499,7 @@ if __name__ == "__main__":
 
 
 class SubsidyTeamTests(unittest.TestCase):
-    """補捐小組：科室選「已函文縣府」後才看得到案件；登記處理進度只記狀態，不改流程。"""
+    """補捐小組：科室選「已函文」後才看得到案件；登記處理進度只記狀態，不改流程。"""
 
     def setUp(self):
         self.store = cr.MemoryStore()
@@ -513,7 +513,7 @@ class SubsidyTeamTests(unittest.TestCase):
         self.reg.update_stage(self.sec, self.no, "second_review", {"received": True, "apply_doc_no": "1639"})
 
     def _send(self):
-        self.reg.update_stage(self.sec, self.no, "reply", {"approve_status": "已函文縣府"})
+        self.reg.update_stage(self.sec, self.no, "reply", {"approve_status": "已函文"})
 
     def test_team_sees_only_cases_sent_to_county(self):
         other = self.reg.submit(self.unit, sample(plan_name="臺東縣消防局辦理成功義消分隊115年度另一個訓練計畫"))
@@ -522,15 +522,19 @@ class SubsidyTeamTests(unittest.TestCase):
         seen = [c.case_no for c in self.reg.visible_cases(self.team)]
         self.assertEqual(seen, [self.no])
         self.assertNotIn(other, seen)
-        self.assertEqual(self.reg.get(self.no).status, "已函文縣府")
+        self.assertEqual(self.reg.get(self.no).status, "已函文")
         self.assertEqual(cr.pending_for(self.reg.get(self.no)), cr.ROLE_SECTION)   # 仍等科室回填核准
         self.assertEqual(self.reg.action_cases(self.team), [])
         for stage in cr.STAGE_SEQUENCE + ["note", "defect"]:
             self.assertFalse(self.reg.can_edit(self.team, stage, self.reg.get(self.no)), stage)
 
     def test_sent_to_county_synonyms_and_flow_continues(self):
+        for old in ("已函文縣府", "已函文到縣府", "已函縣府"):        # 早期版本的寫法都視為「已函文」
+            self.assertEqual(cr.normalize_approve_status(old), "已函文")
+        self.assertIn("已函文", cr.APPROVE_STATUS_CHOICES)
+        self.assertNotIn("已函文縣府", cr.APPROVE_STATUS_CHOICES)
         self.reg.update_stage(self.sec, self.no, "reply", {"approve_status": "已函文到縣府"})
-        self.assertEqual(self.reg.get(self.no)["approve_status"], "已函文縣府")
+        self.assertEqual(self.reg.get(self.no)["approve_status"], "已函文")
         with self.assertRaises(cr.RegistryError):                   # 還沒核准，不能核銷初審
             self.reg.update_stage(self.bn, self.no, "settle_first", {"settle_first_result": "通過"})
         self.reg.update_stage(self.sec, self.no, "reply", {"approve_status": "已核准"})

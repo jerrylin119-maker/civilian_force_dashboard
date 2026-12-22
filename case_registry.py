@@ -49,7 +49,7 @@ MANUAL_EXTRA_CHECKS = (
 ROLE_UNIT = "unit"            # 分隊承辦人
 ROLE_BATTALION = "battalion"  # 大隊
 ROLE_SECTION = "section"      # 業務科室
-ROLE_TEAM = "team"            # 補捐小組：科室函文縣府後審核，只看案件列表、填處理進度
+ROLE_TEAM = "team"            # 補捐小組：科室函文補捐單位後審核，只看案件列表、填處理進度
 ROLE_LABELS = {ROLE_UNIT: "分隊", ROLE_BATTALION: "大隊", ROLE_SECTION: "業務科室", ROLE_TEAM: "補捐小組"}
 
 # 補捐小組的處理進度另存「補捐小組」工作表，不動案件主表的 33 欄。只記狀態，不改案件流程。
@@ -98,16 +98,16 @@ N_COLS = 33
 
 STAGE_LABELS = {
     "submit": "① 登錄",
-    "first_review": "② 申請初審",
-    "second_review": "③ 申請複審",
-    "reply": "④ 回覆進度",
+    "first_review": "② 大隊初審",
+    "second_review": "③ 業務科複審",
+    "reply": "④ 補捐單位回覆進度",
     "settle_first": "⑤ 核銷初審",
     "settle_second": "⑥ 核銷複審",
     "note": "備註",
     "defect": "缺失登記",
 }
 # 哪個角色能編輯哪個階段（大隊的審核只限自己所屬大隊的案件，見 can_edit）
-# ② 申請初審只給該案所屬大隊。民力訓練科可以代為覆核，但必須記入異動紀錄。
+# ② 大隊初審只給該案所屬大隊。民力訓練科可以代為覆核，但必須記入異動紀錄。
 STAGE_ROLES = {
     "submit": {ROLE_UNIT, ROLE_BATTALION},   # 分隊登錄；大隊也可登錄大隊本身的案件
     "first_review": {ROLE_BATTALION},
@@ -140,11 +140,13 @@ FIRST_REVIEW_RESULTS =["通過", "退回分隊修正"]
 PURPOSES = ["設備費", "活動費"]
 # 核准進度、核銷進度改成固定選項，避免自由輸入（例如「核准」「已函文」）讓流程卡住。
 # 空白代表還沒填。既有的自由文字若不是下面的同義詞，會保留原值、不自動推進。
-APPROVE_STATUS_CHOICES = ("", "已函文縣府", "審核中", "已核准", "未獲補助")
-SENT_TO_COUNTY = "已函文縣府"   # 科室選這個，案件就進入補捐小組審核階段
+APPROVE_STATUS_CHOICES = ("", "已函文", "審核中", "已核准", "未獲補助")
+# 科室函文給補捐單位（縣府、公所、議會…）後選這個，案件就進入補捐小組審核階段。
+# 早期版本寫「已函文縣府」，讀到時一律視為「已函文」。
+SENT_TO_COUNTY = "已函文"
 SETTLE_STATUS_CHOICES = ("", "辦理中", "已函發")
 APPROVE_SYNONYMS = {"已核准": "已核准", "核准": "已核准", "已函文到縣府": SENT_TO_COUNTY, "已函縣府": SENT_TO_COUNTY,
-                    "已函文縣府": SENT_TO_COUNTY}
+                    "已函文縣府": SENT_TO_COUNTY, "函文": SENT_TO_COUNTY, "已發文": SENT_TO_COUNTY}
 SETTLE_SYNONYMS = {"已函發": "已函發", "已函文": "已函發"}
 
 BATTALION_CODES = {
@@ -226,7 +228,7 @@ def stage_is_locked(case, stage):
 
 
 def in_team_stage(case):
-    """案件是否已進入（或走過）補捐小組審核：科室在「補助單位核准進度」選了已函文縣府或之後的進度。"""
+    """案件是否已進入（或走過）補捐小組審核：科室在「補助單位核准進度」選了已函文或之後的進度。"""
     return bool(_clean(case["approve_status"]))
 
 
@@ -635,9 +637,9 @@ def case_status(case):
     if raw_approve:
         if normalize_approve_status(raw_approve) == "已核准":
             return "已核准"
-        return raw_approve
+        return normalize_approve_status(raw_approve)
     if _truthy(case["received"]):
-        return "申請複審中（已收件）"
+        return "業務科複審中（已收件）"
     fr = _clean(case["first_result"])
     if fr == "通過":
         return "待業務科收件"
@@ -994,7 +996,7 @@ class CaseRegistry:
                 "只有民力訓練科可以修改，且會記入異動紀錄。")
         if not self.can_edit(account, stage, case):
             if stage == "first_review":
-                raise RegistryError("申請初審只能由該案件所屬大隊辦理。民力訓練科代為覆核時會記入異動紀錄。")
+                raise RegistryError("大隊初審只能由該案件所屬大隊辦理。民力訓練科代為覆核時會記入異動紀錄。")
             raise RegistryError(f"您的帳號（{ROLE_LABELS[account.role]}）不能編輯「{STAGE_LABELS.get(stage, stage)}」，或這不是您所屬的案件")
         _require_password_changed(account)
         pre = STAGE_PREREQ.get(stage)
@@ -1129,7 +1131,7 @@ class CaseRegistry:
         if case is None:
             raise RegistryError(f"找不到案件 {case_no}")
         if not in_team_stage(case):
-            raise RegistryError("這件案子業務科還沒函文縣府，還不能登記補捐小組處理進度")
+            raise RegistryError("這件案子業務科還沒函文給補捐單位，還不能登記補捐小組處理進度")
         status = _clean(status)
         if status not in TEAM_STATUS_CHOICES:
             raise RegistryError("處理進度請從清單選擇（" + "、".join(x for x in TEAM_STATUS_CHOICES if x) + "）")
