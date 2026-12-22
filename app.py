@@ -2093,7 +2093,9 @@ def render_subsidy_business_tab():
 
 
 SUBSIDY_VIEW_URL = "https://civilianforcedashboard.streamlit.app/?view=subsidy"
-SUBSIDY_VIEW_TABS = ["🏠 使用導覽", "🧭 申請與核銷流程", "📌 申請注意要點", "⚠️ 錯誤樣態案例", "✏️ 計畫書產生器", "✅ 核銷自我檢核"]
+# 分頁順序：計畫書產生器最常用，排在使用導覽後面；核銷自我檢核固定在最後（案件登錄之後）。
+SUBSIDY_VIEW_TABS = ["🏠 使用導覽", "✏️ 計畫書產生器", "🧭 申請與核銷流程", "📌 申請注意要點", "⚠️ 錯誤樣態案例"]
+SUBSIDY_LAST_TAB = "✅ 核銷自我檢核"
 CASE_TAB = "📮 案件登錄"   # 只有 Secrets 有 case_registry 設定時才出現
 
 
@@ -2114,7 +2116,7 @@ def render_subsidy_view():
         subsidy_sso.show_notice(st)
     case_pages.render_login_status_bar(can_jump=case_pages.is_enabled())
 
-    tabs = SUBSIDY_VIEW_TABS + ([CASE_TAB] if case_pages.is_enabled() else [])
+    tabs = SUBSIDY_VIEW_TABS + ([CASE_TAB] if case_pages.is_enabled() else []) + [SUBSIDY_LAST_TAB]
     if case_pages.is_enabled() and case_pages.is_team_user():
         tabs = [CASE_TAB]   # 補捐小組只看案件列表
     if st.session_state.get("top_main_nav") not in tabs:
