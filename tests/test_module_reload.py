@@ -27,7 +27,7 @@ class CaseModuleReloadTests(unittest.TestCase):
         at.run()
         self.assertEqual([e.value for e in at.exception], [])
         fresh = sys.modules["case_registry"]
-        self.assertEqual(fresh.MODULE_REVISION, 2)
+        self.assertEqual(fresh.MODULE_REVISION, cr.MODULE_REVISION)
         self.assertEqual(fresh.STAGE_LABELS["first_review"], "② 大隊初審")
         self.assertIs(sys.modules["case_pages"].cr, fresh)        # case_pages 也換成新版
 

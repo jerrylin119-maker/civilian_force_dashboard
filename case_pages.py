@@ -36,7 +36,7 @@ STAGE_WIDGETS = {
     "second_review": [("received", "已收件", "bool", None), ("section_dept", "承辦科室（改成其他科室＝轉交，轉交後您就看不到這案）", "select",
                                              [""] + list(cr.SECTION_DEPTS)),
                       ("section_officer", "承辦人", "text", None),
-                      ("apply_doc_no", "申請補助發文字號（多筆請換行）", "area", None)],
+                      ("apply_doc_no", "申請補助發文字號（陳報單收文字號）（多筆請換行）", "area", None)],
     "reply": [("approve_status", "補助單位核准進度（函文給補捐單位後選「已函文」，案件進入補捐小組審核；要做核銷初審請選「已核准」）",
                "approve", None),
               ("approve_no", "核准案號（或公文文號）", "area", None),
