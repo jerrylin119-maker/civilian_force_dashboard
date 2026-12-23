@@ -94,7 +94,7 @@ load_plan_generator()
 
 # 頁面配置
 # 補捐助專區（?view=subsidy）使用自己的分頁標題與圖示，這樣在瀏覽器歷史、書籤、分頁列
-# 才分得出和主網站（義消業務資訊看板）是不同的網頁。
+# 才分得出和主網站（義消及訓練業務資訊站）是不同的網頁。
 _PAGE_VIEW = st.query_params.get("view", "")
 _IS_SUBSIDY_VIEW = _PAGE_VIEW == "subsidy"
 _IS_PORTAL_VIEW = _PAGE_VIEW == "portal"
@@ -2196,7 +2196,7 @@ def render_subsidy_view():
     else:
         render_subsidy_business_tab()
 
-    st.caption("資料與「義消業務資訊看板」主網站同步更新，內容由臺東縣消防局民力運用及訓練科維護。")
+    st.caption("資料與「義消及訓練業務資訊站」主網站同步更新，內容由臺東縣消防局民力運用及訓練科維護。")
 
 
 # ==================== 補捐助專區（獨立網址）====================
@@ -2223,7 +2223,7 @@ if st.query_params.get("view", "") == "portal":
 
 # 系統頂部橫幅
 st.markdown(header_html(
-    "🚒 臺東縣消防局民力運用及訓練科 — 義消業務資訊看板",
+    "🚒 民力運用及訓練科 — 義消及訓練業務資訊站",
     "Taitung County Fire Bureau - Civilian & Volunteer Force Training Division | 專業義消承辦人導引 • 承辦人業務即選直達 • 我有話要說雙向回饋",
     "📅 資料庫狀態：<strong>已連線</strong><br>🏢 臺東縣消防局 民力運用及訓練科",
 ), unsafe_allow_html=True)

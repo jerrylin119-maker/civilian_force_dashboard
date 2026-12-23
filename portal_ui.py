@@ -414,7 +414,7 @@ def render_portal_page():
     )
     render_portal_section()
     st.divider()
-    if st.button("回到義消業務資訊看板", key="portal_back_home"):
+    if st.button("回到義消及訓練業務資訊站", key="portal_back_home"):
         try:
             st.query_params.clear()
         except Exception:
