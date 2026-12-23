@@ -750,3 +750,24 @@ class SheetQuotaTests(unittest.TestCase):
         reg.delete_cases(acct(cr.ROLE_SECTION, "民力訓練科", battalion="", unit="民力運用及訓練科"), nos, "清測試")
         self.assertEqual(counts, {"write_rows": 1, "append_tab_rows": 1})
         self.assertEqual(reg.cases(), [])
+
+
+class SheetErrorTextTests(unittest.TestCase):
+    def _err(self, code, status, msg):
+        class Resp:
+            status_code = code
+
+            def json(self):
+                return {"error": {"status": status, "message": msg}}
+
+        class E(Exception):
+            response = Resp()
+        return E()
+
+    def test_messages(self):
+        self.assertIn("1 分鐘", cr.sheet_error_text(self._err(429, "RESOURCE_EXHAUSTED", "Quota exceeded")))
+        self.assertIn("共用權限", cr.sheet_error_text(self._err(403, "PERMISSION_DENIED", "denied")))
+        t = cr.sheet_error_text(self._err(400, "INVALID_ARGUMENT", "above the limit of 10000000 cells"))
+        self.assertIn("1,000 萬格", t)
+        self.assertIn("代碼 400", t)
+        self.assertIn("請稍後", cr.sheet_error_text(ValueError("x")))

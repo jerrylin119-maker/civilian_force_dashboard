@@ -50,7 +50,7 @@ MANUAL_EXTRA_CHECKS = (
 # 改了案件登錄相關程式（本檔、case_accounts、case_pages、subsidy_sso、suggestions）就把這個數字加 1，
 # 並同步改 app.py 的 _CASE_MODULES_REVISION：Streamlit 重新部署後只重跑 app.py，
 # 已載入記憶體的這些模組可能還是舊版，數字對不上時 app.py 會強制重新載入。
-MODULE_REVISION = 11
+MODULE_REVISION = 13
 
 ROLE_UNIT = "unit"            # 分隊承辦人
 ROLE_BATTALION = "battalion"  # 大隊
@@ -554,6 +554,32 @@ class MemoryStore(BaseStore):
         return [dict(zip(LOG_HEADERS, r)) for r in self.log[1:][-limit:]]
 
 
+def sheet_error_text(exc):
+    """把 Google 試算表的錯誤翻成看得懂的一句話，附上 Google 回覆的代碼與原因（不含任何案件資料），方便判斷。"""
+    resp = getattr(exc, "response", None)
+    code = getattr(resp, "status_code", None)
+    status = reason = ""
+    try:
+        err = resp.json().get("error", {})
+        status, reason = str(err.get("status", "")), str(err.get("message", ""))[:160]
+    except Exception:
+        pass
+    if code == 429:
+        hint = "案件試算表這一分鐘使用太頻繁，Google 暫時拒絕讀取。請等 1 分鐘後重新整理頁面，資料不會遺失。"
+    elif code == 403:
+        hint = "Google 拒絕存取試算表，可能是試算表的共用權限被改掉（服務帳號要有編輯權限）。"
+    elif code == 404:
+        hint = "找不到試算表或工作表，可能被刪除、改名，或試算表 ID 設定錯誤。"
+    elif code == 400 and "cells" in reason.lower():
+        hint = "試算表的儲存格總數已達 Google 上限（1,000 萬格），無法新增工作表或列。請刪除不用的空白列或工作表。"
+    elif code is None:
+        return f"暫時無法讀取案件試算表（{type(exc).__name__}），請稍後重新整理；一直出現請洽系統維護者。"
+    else:
+        hint = "暫時無法讀取案件試算表，請稍後重新整理；一直出現請洽系統維護者。"
+    detail = "　".join(x for x in (f"代碼 {code}", status, reason) if x)
+    return f"{hint}（Google 回覆：{detail}）"
+
+
 def _retry_sheet(fn, *args, **kwargs):
     """Google 試算表每分鐘有讀寫次數上限，超過會回 429；伺服器偶爾也會回 5xx。等一下再試，最多約 15 秒。"""
     import time
@@ -832,9 +858,17 @@ class CaseRegistry:
                          f"計畫名稱：{case['plan_name']}；刪除案件：{reason}", "管理者刪除"])
         # 先備份、再清空：備份失敗就不會清掉資料。全部合併成三次寫入，避免超過試算表每分鐘上限
         self.store.append_tab_rows(DELETED_SHEET_NAME, DELETED_HEADERS + [h or f"欄{i + 1}" for i, h in enumerate(heads)], backup)
-        self.store.write_rows(clear)
+        if hasattr(self.store, "write_rows"):
+            self.store.write_rows(clear)
+        else:                                   # 保險：舊版儲存物件沒有一次寫入，就逐列寫
+            for row_no, cells in clear.items():
+                self.store.write_cells(row_no, cells)
         try:
-            self.store.append_logs(logs)
+            if hasattr(self.store, "append_logs"):
+                self.store.append_logs(logs)
+            else:
+                for r in logs:
+                    self.store.append_log(r)
         except Exception:
             self.log_failed = True
         done = list(wanted)

@@ -61,7 +61,9 @@ def get_config():
 
 
 @st.cache_resource(show_spinner=False)
-def _make_store(backend, spreadsheet_id, worksheet, sa_items):
+def _make_store(backend, spreadsheet_id, worksheet, sa_items, revision=0):
+    """試算表連線只建立一次並記住。revision 是案件模組版本：程式更新後一定換新連線，
+    不會沿用舊版程式建立的物件（舊物件缺新功能會出錯）。"""
     if backend == "memory":
         return cr.MemoryStore()
     return cr.SheetStore(spreadsheet_id, worksheet, dict(sa_items))
@@ -70,7 +72,13 @@ def _make_store(backend, spreadsheet_id, worksheet, sa_items):
 def get_registry(cfg):
     sa = cfg.get("service_account") or {}
     store = _make_store(cfg.get("backend", "sheet"), cfg.get("spreadsheet_id", ""),
-                        cfg.get("worksheet", "表單回應 1"), tuple(sorted(dict(sa).items())))
+                        cfg.get("worksheet", "表單回應 1"), tuple(sorted(dict(sa).items())),
+                        revision=cr.MODULE_REVISION)
+    if not isinstance(store, (cr.MemoryStore, cr.SheetStore)):    # 舊版類別建立的物件：清掉重建
+        _make_store.clear()
+        store = _make_store(cfg.get("backend", "sheet"), cfg.get("spreadsheet_id", ""),
+                            cfg.get("worksheet", "表單回應 1"), tuple(sorted(dict(sa).items())),
+                            revision=cr.MODULE_REVISION)
     return cr.CaseRegistry(store)
 
 
@@ -111,11 +119,8 @@ def invalidate_cases(reg):
 
 
 def _sheet_busy_text(exc):
-    """試算表讀寫失敗時給使用者看的話（不顯示技術細節）。"""
-    code = getattr(getattr(exc, "response", None), "status_code", None)
-    if code == 429:
-        return "案件試算表這一分鐘使用太頻繁，Google 暫時拒絕讀取。請等 1 分鐘後重新整理頁面，資料不會遺失。"
-    return f"暫時無法讀取案件試算表（{type(exc).__name__}），請稍後重新整理；一直出現請洽民力運用及訓練科。"
+    """試算表讀寫失敗時給使用者看的話。"""
+    return cr.sheet_error_text(exc)
 
 
 def _logout_case_user():
@@ -224,7 +229,7 @@ def render_team_view():
         reg = get_registry(cfg)
         book = get_accounts(reg)
     except Exception as exc:
-        st.error(f"無法連線到案件資料：{type(exc).__name__}")
+        st.error("無法連線到案件資料：" + cr.sheet_error_text(exc))
         return
     acct = st.session_state.get("case_user")
     if acct is None or getattr(acct, "role", "") != cr.ROLE_TEAM:
@@ -740,7 +745,7 @@ def login_gate():
         st.error(str(exc))
         return True, None
     except Exception as exc:
-        st.error(f"無法連線到案件資料：{type(exc).__name__}")
+        st.error("無法連線到案件資料：" + cr.sheet_error_text(exc))
         return True, None
     acct = st.session_state.get("case_user")
     if acct is None:
@@ -882,11 +887,17 @@ def _page_delete(reg, acct):
         except cr.RegistryError as exc:
             st.error(str(exc))
             return
+        except Exception as exc:
+            st.error("刪除失敗：" + cr.sheet_error_text(exc))
+            return
         invalidate_cases(reg)
         st.success(f"已刪除 {len(done)} 件：{'、'.join(done)}。原始資料已備份到「已刪除案件」工作表。")
         if getattr(reg, "log_failed", False):
             st.warning("異動紀錄寫入失敗，請到試算表確認。")
-    rec = reg.deleted_records()
+    try:
+        rec = reg.deleted_records()
+    except Exception:
+        rec = []
     if rec:
         with st.expander(f"已刪除的案件（{len(rec)} 件）"):
             st.dataframe(pd.DataFrame([{k: r.get(k, "") for k in ("刪除時間", "刪除者", "刪除原因", "案件編號", "計畫名稱")}
@@ -1082,7 +1093,7 @@ def render_case_registry_page(pg=None):
         st.error(str(exc))
         return
     except Exception as exc:
-        st.error(f"無法連線到案件資料：{type(exc).__name__}")
+        st.error("無法連線到案件資料：" + cr.sheet_error_text(exc))
         return
 
     acct = st.session_state.get("case_user")
