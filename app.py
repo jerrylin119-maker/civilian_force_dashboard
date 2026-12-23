@@ -2684,7 +2684,8 @@ elif selected_tab == "✅ 核銷自我檢核":
 elif selected_tab == "🎯 訓練業務":
     st.markdown("### 【🎯 訓練業務】")
     st.caption("👤 **科內承辦人**：尤仁宏秘書")
-    
+    render_system_highlights(st, "🎯 訓練業務")
+
     tasks_cat = db.get_tasks_by_filter(category="訓練業務")
     st.write(f"本分類共有 **{len(tasks_cat)}** 項列管業務：")
     if not tasks_cat:
