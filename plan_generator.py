@@ -26,7 +26,7 @@ from subsidy_check import (
 
 # app.py 用這個數字判斷記憶體裡的模組是不是舊版。Streamlit Cloud 重新部署時
 # 常常只重跑 app.py，sys.modules 仍留著上一版 plan_generator。
-MODULE_REVISION = 18
+MODULE_REVISION = 19
 
 PLAN_TYPES = {
     "training": {
@@ -227,8 +227,34 @@ def format_people(text, title):
     return "、".join(names) if names else "ＯＯ" + title
 
 
-SOURCE_KIND_NAMES = {"councilor": "議員", "rep": "代表"}
-_SOURCE_KIND_ALIASES = {"議員": "councilor", "councilor": "councilor", "代表": "rep", "民代表": "rep", "rep": "rep"}
+SOURCE_KIND_NAMES = {"councilor": "議員", "rep": "代表", "direct": "直接補助"}
+_SOURCE_KIND_ALIASES = {"議員": "councilor", "councilor": "councilor", "代表": "rep", "民代表": "rep", "rep": "rep",
+                        "直接補助": "direct", "直接": "direct", "direct": "direct"}
+# 直接補助（沒有民代建議、沒有補捐單）的補助機關簡寫
+_AGENCY_ALIASES = {"縣府": "臺東縣政府", "縣政府": "臺東縣政府", "台東縣政府": "臺東縣政府",
+                   "議會": "臺東縣議會", "縣議會": "臺東縣議會", "台東縣議會": "臺東縣議會"}
+
+
+def agency_name(src):
+    """直接補助的補助機關：臺東縣政府、臺東縣議會或○○公所。"""
+    name = _AGENCY_ALIASES.get(src.get("township", ""), src.get("township", ""))
+    return name or "ＯＯ機關"
+
+
+def is_township_source(src):
+    """這筆補助是否由公所出錢：代表建議款，或公所直接補助。這類案件由大隊主辦。"""
+    if src["kind"] == "rep":
+        return True
+    return src["kind"] == "direct" and agency_name(src).endswith("公所")
+
+
+def source_payer(src):
+    """出錢的機關：議員建議→縣府；代表建議→該公所；直接補助→該機關。"""
+    if src["kind"] == "rep":
+        return _township_name(src)
+    if src["kind"] == "direct":
+        return agency_name(src)
+    return "臺東縣政府"
 
 
 def normalize_sources(sources, councilors="", subsidy=0):
@@ -260,6 +286,8 @@ def source_label_of(src):
     """概算表備註用的來源名稱。"""
     if src["kind"] == "rep":
         return f"{_township_name(src)}代表建議補助款"
+    if src["kind"] == "direct":
+        return f"{agency_name(src)}補助款"
     return "議員建議補助款"
 
 
@@ -269,6 +297,8 @@ def source_phrase(src):
     if src["kind"] == "rep":
         town = _township_name(src)
         return f"{town}{format_people(src['names'], '代表')}建議{town}補助{amount}"
+    if src["kind"] == "direct":
+        return f"{agency_name(src)}補助{amount}"
     return f"{format_councilors(src['names'])}建議縣府補助{amount}"
 
 
@@ -277,8 +307,8 @@ def source_who(sources):
     people = [format_councilors(s["names"]) for s in sources if s["kind"] == "councilor"]
     towns = []
     for s in sources:
-        if s["kind"] == "rep" and _township_name(s) not in towns:
-            towns.append(_township_name(s))
+        if s["kind"] in ("rep", "direct") and source_payer(s) not in towns:
+            towns.append(source_payer(s))
     left, right = "、".join(people), "、".join(towns)
     return "及".join(x for x in (left, right) if x)
 
@@ -642,7 +672,7 @@ RULE_CASE_NAME = "錯誤樣態「建議表填寫錯誤（名稱、統編、用�
 RULE_EQUIPMENT_DOCS = "議員建議補助工程或設備類（資本門）案件建議表申辦注意事項"
 RULE_SETTLE_DEADLINE = "議員建議補助活動類案件建議表申辦注意事項第 2 點：核銷逾活動結束後二個月以上或逾年度送達者不予受理"
 EQUIP_ABORIGINAL_MIN, EQUIP_ABORIGINAL_MAX = 150000, 1000000
-RULE_LEAD = "注意要點「申請流程與發文單位」：只有公所補捐由大隊主辦；含縣府補助由本局權責科室主辦"
+RULE_LEAD = "注意要點「申請流程與發文單位」：款項來源只有公所（含代表建議款）由大隊主辦；含縣府（含議員建議款）或議會補助由本局權責科室主辦"
 RULE_EQUIPMENT_KIND = "注意要點「計畫書命名（設備類）」；設備類為購置設備（資本門）"
 PERSONAL_GEAR_WORDS = ("服裝", "制服", "個人裝備", "外套", "T恤", "鞋")
 # 先拿掉共同防護具與家具，再看剩下的字，避免「救生衣」「安全帽」「衣架」被當成個人服裝。
@@ -1255,7 +1285,7 @@ def check_plan(ctx, today=None):
     f += _quantity_findings(ctx)
 
     # 13. 活動類、訓練類核銷期限：活動結束後 2 個月內，且不能跨過年度
-    if ctx.plan_type != "equipment" and ctx.end is not None and any(s_["kind"] != "rep" for s_ in ctx.sources):
+    if ctx.plan_type != "equipment" and ctx.end is not None and any(not is_township_source(s_) for s_ in ctx.sources):
         deadline, by_year = settle_deadline(ctx.end)
         if by_year:
             f.append(_issue(
@@ -1276,7 +1306,7 @@ def check_plan(ctx, today=None):
             ERROR, title, detail,
             rule=RULE_LEAD,
             where="選擇主辦單位",
-            comparison=f"補助來源：{'只有公所' if only_township(ctx) else '含縣府（議員建議）'}；主辦單位：{lead_display(lead_unit(ctx)) or '（未選）'}",
+            comparison=f"補助來源：{'只有公所' if only_township(ctx) else '含縣府或議會'}；主辦單位：{lead_display(lead_unit(ctx)) or '（未選）'}",
             suggestion="請在「選擇主辦單位」步驟改選正確的主辦單位。",
         ))
     return f
@@ -1730,7 +1760,8 @@ def budget_note(ctx):
         self_text = "—（補助金額超過總經費，請修正）"
     else:
         self_text = f"{money(ctx.self_fund)}元整"
-    return (f"說明：{ctx.source_label}：{money(ctx.subsidy)}元整　自籌款：{self_text}　"
+    label = ctx.source_label if all(s_["kind"] == "councilor" for s_ in ctx.sources) else "補助款"
+    return (f"說明：{label}：{money(ctx.subsidy)}元整　自籌款：{self_text}　"
             f"經費總計：新臺幣{money(ctx.total)}元整")
 
 
@@ -1869,7 +1900,9 @@ def submission_subject(ctx):
 
 
 def _source_name(src):
-    return _township_name(src) if src["kind"] == "rep" else format_councilors(src["names"])
+    if src["kind"] == "councilor":
+        return format_councilors(src["names"])
+    return source_payer(src)
 
 
 def _councilor_call(names):
@@ -1896,6 +1929,8 @@ def _subsidy_pay_clause(src, unit, plan):
     if src["kind"] == "rep":
         town = _township_name(src) or "○○公所"
         payer = f"由{town}"
+    elif src["kind"] == "direct":
+        payer = f"由{agency_name(src)}"
     else:
         payer = f"由本縣{_councilor_call(src['names'])}"
     return f"{payer}補助本局辦理{unit}{plan}，計新臺幣{amount}"
@@ -1905,8 +1940,8 @@ def _fund_sentence(ctx):
     """經費段：阿拉伯數字萬元。議員接在總經費後面；公所、自籌各成一句。"""
     unit = _yixiao_unit(ctx)
     plan = f"「{ctx.title2}」"
-    councilors = [s for s in ctx.sources if s["kind"] != "rep"]
-    reps = [s for s in ctx.sources if s["kind"] == "rep"]
+    councilors = [s for s in ctx.sources if s["kind"] == "councilor"]
+    reps = [s for s in ctx.sources if s["kind"] != "councilor"]   # 代表建議與直接補助各成一句
     head = f"本案總經費計新臺幣{wan_yuan(ctx.total)}"
     if councilors:
         head += "，" + "，".join(_subsidy_pay_clause(s, "", plan) for s in councilors)
@@ -1991,8 +2026,8 @@ def is_battalion_lead(lead):
 
 
 def only_township(ctx):
-    """補助來源只有公所（代表建議）。"""
-    return bool(ctx.sources) and all(s["kind"] == "rep" for s in ctx.sources)
+    """補助來源只有公所（代表建議款或公所直接補助）。"""
+    return bool(ctx.sources) and all(is_township_source(s) for s in ctx.sources)
 
 
 def applicant_battalion(ctx):
@@ -2070,7 +2105,7 @@ def lead_findings(ctx):
                  f"申請單位屬{applicant_battalion(ctx)}，目前選的是{lead}。")]
     if not only_township(ctx) and is_battalion_lead(lead):
         return [("含縣府補助，應由局本部權責科室主辦",
-                 f"目前選的是{lead}。有議員建議（縣府）補助的案件，由本局權責科室審查及發文，請改選科室。")]
+                 f"目前選的是{lead}。款項來源有縣府（含議員建議款）或議會的案件，由本局權責科室審查及發文，請改選科室。")]
     return []
 
 
@@ -2083,7 +2118,7 @@ def issuing_note(ctx):
         return f"本案由{lead_display(lead)}主辦（審查及發文）。"
     if only_township(ctx):
         return "本案只有公所補助，依規定由大隊發文。"
-    return "本案含縣府補助（議員建議），依規定由本局權責科室發文。"
+    return "本案含縣府或議會補助，依規定由本局權責科室發文。"
 
 
 # ---- 獎懲：人數、次數仍依「消防專業人員平時考核獎懲標準」，只改陳報單的起句。
@@ -2244,6 +2279,8 @@ def _source_clause(src):
     if src["kind"] == "rep":
         town = _township_name(src)
         return f"{town}{_person_call(src['names'], '代表')}建議{town}補助{_yuan_zheng(src['amount'])}"
+    if src["kind"] == "direct":
+        return f"{agency_name(src)}補助經費{_yuan_zheng(src['amount'])}"
     return f"本縣{_person_call(src['names'], '議員')}建議縣府補助經費{_yuan_zheng(src['amount'])}"
 
 
@@ -2934,7 +2971,7 @@ def suggestion_form_title(ctx):
 
 def suggestion_form_sources(ctx):
     """一位議員一張補捐單（同一計畫有幾位議員就有幾張，案件名稱都一樣）。只有公所補捐時沒有這張表。"""
-    return [s_ for s_ in ctx.sources if s_["kind"] != "rep"]
+    return [s_ for s_ in ctx.sources if s_["kind"] == "councilor"]   # 直接補助沒有補捐單
 
 
 def suggestion_form_rows(ctx):
@@ -2955,7 +2992,8 @@ def suggestion_form_rows(ctx):
 def suggestion_form_markdown(ctx):
     srcs = suggestion_form_sources(ctx)
     if not srcs:
-        return "本案只有公所補捐，沒有議員建議表（補捐單）。公所的申請表請依各公所格式填寫，案件名稱一樣要與計畫名稱一致。"
+        return ("本案沒有議員建議補助，沒有議員建議表（補捐單）。代表建議款請依各公所申請表格式填寫，案件名稱一樣要與計畫名稱一致；"
+                "縣府、公所或議會直接補助沒有補捐單。")
     lines = [f"**{suggestion_form_title(ctx)}**（共 {len(srcs)} 張：" +
              "、".join(_councilor_call(s_["names"]) for s_ in srcs) + "，每位議員一張）", "",
              "| 欄位 | 填寫內容 | 說明 |", "| --- | --- | --- |"]

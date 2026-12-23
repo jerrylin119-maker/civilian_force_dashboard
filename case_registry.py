@@ -50,7 +50,7 @@ MANUAL_EXTRA_CHECKS = (
 # 改了案件登錄相關程式（本檔、case_accounts、case_pages、subsidy_sso、suggestions）就把這個數字加 1，
 # 並同步改 app.py 的 _CASE_MODULES_REVISION：Streamlit 重新部署後只重跑 app.py，
 # 已載入記憶體的這些模組可能還是舊版，數字對不上時 app.py 會強制重新載入。
-MODULE_REVISION = 7
+MODULE_REVISION = 8
 
 ROLE_UNIT = "unit"            # 分隊承辦人
 ROLE_BATTALION = "battalion"  # 大隊
@@ -1238,18 +1238,24 @@ def draft_from_plan(ctx, officer=""):
       補助款來源：有議員 → 議員；只有代表 → 公所；兩者皆有 → 議員、公所
       來源細項：議員姓名＋「議員」、公所名稱，用「、」分開（與現行表單習慣一致）
     """
-    kinds = {s["kind"] for s in ctx.sources} if ctx.sources else {"councilor"}
-    if kinds == {"councilor"}:
-        kind_text = "議員"
-    elif kinds == {"rep"}:
-        kind_text = "公所"
-    else:
-        kind_text = "議員、公所"
+    from plan_generator import format_councilors, _township_name, lead_unit, agency_name, is_township_source  # 避免循環匯入
+    kinds = []
+    for s in ctx.sources or [{"kind": "councilor"}]:
+        if s["kind"] == "councilor":
+            k = "議員"
+        elif s["kind"] == "direct" and not is_township_source(s):
+            k = "議會" if agency_name(s).endswith("議會") else "縣府"
+        else:
+            k = "公所"
+        if k not in kinds:
+            kinds.append(k)
+    kind_text = "、".join(kinds)
     names = []
-    from plan_generator import format_councilors, _township_name, lead_unit  # 避免循環匯入，放函式內
     for s in ctx.sources or []:
         if s["kind"] == "rep":
             names.append(_township_name(s))
+        elif s["kind"] == "direct":
+            names.append(agency_name(s))
         else:
             names.append(format_councilors(s["names"]))
     if not ctx.sources and ctx.councilors:

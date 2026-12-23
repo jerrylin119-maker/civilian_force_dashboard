@@ -43,7 +43,7 @@ if not all(hasattr(db, _n) for _n in ("ensure_compliance_data_initialized", "get
 
 # 案件登錄相關模組也一樣：重新部署後可能還是舊版（例如階段名稱、選項沒更新）。
 # 版本號對不上就依相依順序重新載入，不必手動 Reboot app。
-_CASE_MODULES_REVISION = 7
+_CASE_MODULES_REVISION = 8
 if getattr(case_registry, "MODULE_REVISION", 0) != _CASE_MODULES_REVISION:
     import case_accounts as _ca
     import suggestions as _sg
@@ -55,7 +55,7 @@ if getattr(case_registry, "MODULE_REVISION", 0) != _CASE_MODULES_REVISION:
 
 # 與上面同一個原因：重新部署後 sys.modules 裡的 plan_generator 可能還是舊版，
 # normalize_items 沒有 subsidy 參數，計畫書產生器一載入就 TypeError。
-_PLAN_GENERATOR_REVISION = 18
+_PLAN_GENERATOR_REVISION = 19
 
 
 def load_plan_generator():
@@ -1192,7 +1192,7 @@ def _apply_plan_preset(ver, preset, plan_type="training"):
         instructors, supervisor = data["instructors"], data["supervisor"]
         subsidy = data["subsidy"]
         sources = [
-            {"類型": "代表" if sc["kind"] == "rep" else "議員", "姓名": sc["names"], "公所": sc["township"],
+            {"類型": pg.SOURCE_KIND_NAMES.get(sc["kind"], "議員"), "姓名": sc["names"], "公所": sc["township"],
              "金額": int(sc["amount"])}
             for sc in pg.normalize_sources(data.get("sources"), councilors, subsidy)
         ]
@@ -1484,14 +1484,15 @@ def _render_plan_generator_inner():
 
     step("經費概算")
     st.markdown("**補助來源**（可多筆）")
-    st.caption("類型選「議員」是議員建議、縣府補助；選「代表」是鄉鎮市公所代表建議、公所補助，並填公所名稱。"
+    st.caption("類型選「議員」是議員建議、縣府補助；選「代表」是鄉鎮市公所代表建議、公所補助，並填公所名稱；"
+               "選「直接補助」是縣府、公所或議會直接補助（沒有民代建議，也沒有補捐單），在「公所／機關」填臺東縣政府、臺東縣議會或○○公所，姓名留空。"
                "姓名可填多位（用「、」分開，不必加職稱）。每筆各填金額，補助總額為各筆加總。")
     sources_df = st.data_editor(
         st.session_state["plan_sources"], num_rows="dynamic", use_container_width=True, key=f"plan_src_editor_{ver}_{er}",
         column_config={
-            "類型": st.column_config.SelectboxColumn("類型", options=["議員", "代表"], required=True),
+            "類型": st.column_config.SelectboxColumn("類型", options=["議員", "代表", "直接補助"], required=True),
             "姓名": st.column_config.TextColumn("姓名", help="例：王、李（空白會填「ＯＯ議員」或「ＯＯ代表」）"),
-            "公所": st.column_config.TextColumn("公所", help="代表才填，例：卑南鄉公所"),
+            "公所": st.column_config.TextColumn("公所／機關", help="代表填公所，例：卑南鄉公所；直接補助填補助機關：臺東縣政府、臺東縣議會或○○公所"),
             "金額": st.column_config.NumberColumn("金額（元）", step=1000, format="%d"),
         },
     )
@@ -1853,7 +1854,8 @@ def _render_plan_generator_inner():
     ctx.lead_unit = "" if lead_pick == "auto" else lead_pick
     st.caption(f"系統建議的理由：{lead_why}")
     st.caption("規則：依業務權責分工決定主辦科室；同一計畫買不同類別器材時，以金額較高的類別主辦；"
-               "只有公所補捐的案件，不論類別都由所屬大隊主辦（初審、複審、發文），綜合企劃暨安全衛生科與會計室固定加會。")
+               "款項來源只有公所（含代表建議款、公所直接補助）的案件，不論類別都由所屬大隊主辦（初審、複審、發文）；"
+               "有縣府（含議員建議款）或議會補助的由局本部權責科室主辦。綜合企劃暨安全衛生科與會計室固定加會。")
     with st.expander("各科室承辦類別"):
         st.table(pd.DataFrame([{"科室名稱": pg.lead_display(k), "類別": v} for k, v in pg.LEAD_DUTIES]))
     if meet.strip():

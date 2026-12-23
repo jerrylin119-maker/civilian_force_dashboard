@@ -43,7 +43,7 @@ class ActivityTypeTests(unittest.TestCase):
         self.assertIn("activity", pg.PLAN_TYPES)
         self.assertEqual(pg.PLAN_TYPES["training"]["audience_label"], "參訓對象")
         self.assertEqual(pg.PLAN_TYPES["activity"]["audience_label"], "參加對象")
-        self.assertEqual(pg.MODULE_REVISION, 18)
+        self.assertEqual(pg.MODULE_REVISION, 19)
 
     def test_activity_sections_use_activity_wording_and_skip_award(self):
         ctx = _activity(purpose="表彰績優人員", method="（一）績優表揚。\n（二）頒獎。")
@@ -921,7 +921,7 @@ class CaseNameTests(unittest.TestCase):
         self.assertEqual(pg.suggestion_form_title(ctx), "臺東縣議員建議補助工程或設備類(資本門)案件建議表")
         ctx.sources = pg.normalize_sources([{"kind": "rep", "names": "林", "township": "成功鎮公所", "amount": 5000}])
         self.assertIsNone(pg.build_suggestion_form_docx(ctx))
-        self.assertIn("只有公所補捐", pg.suggestion_form_markdown(ctx))
+        self.assertIn("沒有議員建議表", pg.suggestion_form_markdown(ctx))
 
 
 class EquipmentDocsTests(unittest.TestCase):
@@ -939,3 +939,49 @@ class EquipmentDocsTests(unittest.TestCase):
 
     def test_review_checklist_has_amount_item(self):
         self.assertIn("suggest_amount", [k for k, _ in cr.review_items(False)])
+
+
+class DirectGrantTests(unittest.TestCase):
+    """縣府、公所或議會直接補助：沒有補捐單；縣府、議會由科室主辦，只有公所由大隊主辦。"""
+
+    def _ctx(self, sources):
+        data = pg.case_inputs("rehab_bls", TODAY)
+        data["sources"] = sources
+        ctx = pg.context_from_inputs(data, "training")
+        ctx.org_battalion, ctx.org_unit, ctx.unit = "成功大隊", "成功分隊", "成功分隊"
+        return ctx
+
+    def test_county_direct_grant_no_form_section_lead(self):
+        ctx = self._ctx([{"kind": "直接補助", "township": "縣府", "amount": 20000}])
+        self.assertEqual(ctx.subsidy, 20000)
+        self.assertIsNone(pg.build_suggestion_form_docx(ctx))
+        self.assertFalse(pg.only_township(ctx))
+        self.assertFalse(pg.is_battalion_lead(pg.lead_unit(ctx)))
+        body = "".join(pg.submission_body(ctx))
+        self.assertIn("臺東縣政府補助經費", body)
+        self.assertNotIn("議員建議補助活動類案件建議表", body)
+        self.assertEqual(cr.draft_from_plan(ctx)["source_kind"], "縣府")
+        self.assertIn("由臺東縣政府補助", pg.fund_paragraph(ctx) if hasattr(pg, "fund_paragraph") else pg._fund_sentence(ctx))
+
+    def test_council_direct_grant_is_section_lead(self):
+        ctx = self._ctx([{"kind": "直接補助", "township": "議會", "amount": 10000}])
+        self.assertFalse(pg.only_township(ctx))
+        self.assertEqual(cr.draft_from_plan(ctx)["source_kind"], "議會")
+        ctx.lead_unit = "成功大隊"
+        self.assertIn("含縣府補助，應由局本部權責科室主辦", [t for t, _ in pg.lead_findings(ctx)])
+
+    def test_township_direct_grant_is_battalion_lead(self):
+        ctx = self._ctx([{"kind": "直接補助", "township": "成功鎮公所", "amount": 10000},
+                         {"kind": "代表", "names": "林", "township": "成功鎮公所", "amount": 5000}])
+        self.assertTrue(pg.only_township(ctx))
+        self.assertEqual(pg.lead_unit(ctx), "成功大隊")
+        self.assertEqual(cr.draft_from_plan(ctx)["source_kind"], "公所")
+
+    def test_mixed_councilor_and_direct(self):
+        ctx = self._ctx([{"kind": "議員", "names": "陳志峰", "amount": 10000},
+                         {"kind": "直接補助", "township": "成功鎮公所", "amount": 5000}])
+        self.assertEqual(len(pg.suggestion_form_sources(ctx)), 1)
+        self.assertEqual(cr.draft_from_plan(ctx)["source_kind"], "議員、公所")
+        self.assertFalse(pg.only_township(ctx))
+        warns = [f.title for f in pg.check_plan(ctx, today=TODAY) if f.level != pg.OK]
+        self.assertFalse([w for w in warns if "姓名" in w or "代表" in w], warns)
