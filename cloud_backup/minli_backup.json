@@ -127,10 +127,10 @@
       "title": "教育訓練管理",
       "owner": "尤仁宏秘書",
       "status": "常態辦理",
-      "update_highlight": "",
-      "content_detail": "### 義消教育訓練管理 SOP\n1. **訓練項目**：涵蓋義消新進基本訓練、常年定期訓練、專業機能訓練與幹部講習。\n2. **簽到與時數**：各項訓練落實簽到退，並登載義消人員訓練時數紀錄。\n3. **作業規定**：教育訓練程序書及相關表格規定（待補）。",
-      "doc_links": "教育訓練程序書及相關表格規定: (待補)",
-      "last_updated": "2026-08-30 08:00:00"
+      "update_highlight": "★ 正式訓練請先在「訓練安全管理平台」完成風險評估與檢核表送件，訓練日期後 14 天內上傳成果；被指定繳交影片的訓練，請用「訓練影片繳交平台」繳交！",
+      "content_detail": "### 教育訓練管理 SOP\n1. **訓練前**：在「訓練安全管理平台」填報 A～F 欄、確認風險等級並送件；依風險等級完成會簽後，訓練計畫、課程表與核章檢核表上傳專案資料夾。\n2. **訓練後**：專責教官填寫異常事件與訓後安全檢討，**訓練日期後 14 天內**上傳簽到表、照片、考核紀錄等成果。\n3. **訓練影片**：被指定繳交影片的訓練，依「訓練影片繳交平台」操作手冊拍攝、壓縮後上傳，期限同為訓練日期後 14 天。\n4. **分隊自主訓練**：平日在隊自主訓練在平台「分隊自主訓練」登錄；涉及實火、入水、高處作業時改走「開始填報」。",
+      "doc_links": "訓練安全管理平台操作手冊: https://claude.ai/artifact/3L37KUFYXMzWspz6gPVMGf\n訓練安全管理平台: https://script.google.com/a/macros/eoc.ttfd.gov.tw/s/AKfycbzK0YPuOjrIbT0zF2SG2lOy2qKiEpdJQSeNQIoMR0bzpQoc2vJkMLhmJILJLQPCiie-ig/exec\n訓練影片繳交操作手冊: https://claude.ai/artifact/HHX2194jYssf6EtpLEsYkw\n訓練影片繳交網頁: https://script.google.com/macros/s/AKfycbw2bo65vYJXnRJC447SmlUSSO7pfzwJiQY1YXRdq9BxedYg3I3v7x6h-rME-n7TC7Odrg/exec",
+      "last_updated": "2026-12-23 22:40:00"
     },
     {
       "id": 75,
@@ -663,7 +663,7 @@
     "subsidy-guide-v1",
     "subsidy-guide-v2"
   ],
-  "export_time": "2026-12-23 12:50:00",
+  "export_time": "2026-12-23 14:40:00",
   "organization": "臺東縣消防局民力運用及訓練科",
   "assigned_tasks": [
     {
@@ -677,5 +677,5 @@
     }
   ],
   "unit_signins": [],
-  "backup_created_at": "2026-12-23 20:50:00 (台灣時間)"
+  "backup_created_at": "2026-12-23 22:40:00 (台灣時間)"
 }
