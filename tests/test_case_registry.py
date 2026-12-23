@@ -671,3 +671,82 @@ class DeleteCaseTests(unittest.TestCase):
         with self.assertRaises(cr.RegistryError):
             self.reg.delete_cases(self.admin, ["115-成-9999"], "x")
         self.assertIsNotNone(self.reg.get(a))
+
+
+class DeleteKeepsColumnATests(unittest.TestCase):
+    def test_column_a_untouched(self):
+        reg = cr.CaseRegistry(cr.MemoryStore(), today=date(2026, 10, 27))
+        no = reg.submit(acct(cr.ROLE_UNIT), sample())
+        row = reg.get(no).row_no
+        reg.store.rows[row - 1][0] = "=ROW()-2"
+        reg.delete_cases(acct(cr.ROLE_SECTION, "民力訓練科", battalion="", unit="民力運用及訓練科"), [no], "x")
+        self.assertEqual(reg.store.rows[row - 1][0], "=ROW()-2")
+        self.assertIsNone(reg.get(no))
+
+
+class SheetQuotaTests(unittest.TestCase):
+    """Google 試算表每分鐘上限：429 會等一下再試；工作表物件記住，不重複查整本資訊。"""
+
+    def test_retry_on_429_then_success(self):
+        from unittest import mock
+        calls = []
+
+        class Resp:
+            status_code = 429
+
+        class Err(Exception):
+            response = Resp()
+
+        def flaky():
+            calls.append(1)
+            if len(calls) < 3:
+                raise Err()
+            return "ok"
+        with mock.patch("time.sleep") as slept:
+            self.assertEqual(cr._retry_sheet(flaky), "ok")
+        self.assertEqual(len(calls), 3)
+        self.assertEqual(slept.call_count, 2)
+
+    def test_other_errors_not_retried(self):
+        def boom():
+            raise ValueError("x")
+        with self.assertRaises(ValueError):
+            cr._retry_sheet(boom)
+
+    def test_worksheet_handle_cached(self):
+        import gspread
+
+        class WS:
+            def get_all_values(self):
+                return [["a"]]
+
+        class Book:
+            n = 0
+
+            def worksheet(self, name):
+                Book.n += 1
+                if name == "無":
+                    raise gspread.WorksheetNotFound(name)
+                return WS()
+        store = cr.SheetStore.__new__(cr.SheetStore)
+        store.book, store._tabs, store._missing, store._log_ws = Book(), {}, {}, None
+        for _ in range(5):
+            store.read_tab("帳號")
+            store.read_tab("無")
+        self.assertEqual(Book.n, 2)
+
+    def test_delete_many_uses_few_writes(self):
+        store = cr.MemoryStore()
+        reg = cr.CaseRegistry(store, today=date(2026, 10, 27))
+        nos = [reg.submit(acct(cr.ROLE_UNIT), sample(plan_name=f"案{i}")) for i in range(6)]
+        counts = {"write_rows": 0, "append_tab_rows": 0}
+        for name in counts:
+            orig = getattr(store, name)
+
+            def wrap(*a, _o=orig, _n=name, **k):
+                counts[_n] += 1
+                return _o(*a, **k)
+            setattr(store, name, wrap)
+        reg.delete_cases(acct(cr.ROLE_SECTION, "民力訓練科", battalion="", unit="民力運用及訓練科"), nos, "清測試")
+        self.assertEqual(counts, {"write_rows": 1, "append_tab_rows": 1})
+        self.assertEqual(reg.cases(), [])

@@ -110,6 +110,14 @@ def invalidate_cases(reg):
         pass
 
 
+def _sheet_busy_text(exc):
+    """試算表讀寫失敗時給使用者看的話（不顯示技術細節）。"""
+    code = getattr(getattr(exc, "response", None), "status_code", None)
+    if code == 429:
+        return "案件試算表這一分鐘使用太頻繁，Google 暫時拒絕讀取。請等 1 分鐘後重新整理頁面，資料不會遺失。"
+    return f"暫時無法讀取案件試算表（{type(exc).__name__}），請稍後重新整理；一直出現請洽民力運用及訓練科。"
+
+
 def _logout_case_user():
     # 也清掉入口網站登入，否則補捐助專區會馬上再自動登入回來
     for key in ("case_user", "case_handoff", "case_handoff_detail", "case_nav", "portal_user"):
@@ -193,7 +201,11 @@ def _login_box(book):
     if not identity:
         st.error(err)
         return
-    acct = subsidy_sso.find_case_account(book.load(), identity)
+    try:
+        acct = subsidy_sso.find_case_account(book.load(), identity)
+    except Exception as exc:
+        st.error(_sheet_busy_text(exc))
+        return
     if acct is None:
         st.error("您的單位還沒有補捐助帳號，請洽民力運用及訓練科。")
         return
@@ -733,7 +745,10 @@ def login_gate():
     acct = st.session_state.get("case_user")
     if acct is None:
         st.info("使用計畫書產生器要先登入，系統才能帶入您的單位，之後也能直接登錄案件。")
-        _login_box(book)
+        try:
+            _login_box(book)
+        except Exception as exc:
+            st.error(_sheet_busy_text(exc))
         return True, None
     if acct.must_change:
         st.warning("這個帳號還在使用初始密碼，或密碼剛被重設。請先設定新密碼。設定完成前不能使用計畫書產生器與案件登錄。")
@@ -849,10 +864,10 @@ def _page_delete(reg, acct):
     if not cases:
         st.info("目前沒有案件。")
         return
-    only_test = st.checkbox("只列出名稱含「測試」的案件", value=True)
-    shown = [c for c in cases if not only_test or "測試" in c["plan_name"]]
+    kw = st.text_input("搜尋（案號、單位或計畫名稱，留空列出全部）", placeholder="例：115-成、泰源、山域").strip()
+    shown = [c for c in cases if not kw or kw in f"{c.case_no}{c['battalion']}{c['unit']}{c['plan_name']}"]
     if not shown:
-        st.info("沒有名稱含「測試」的案件；取消上面的勾選可列出全部案件。")
+        st.info(f"沒有符合「{kw}」的案件。")
         return
     label = {c.case_no: f"{c.case_no}｜{c['unit']}｜{c['plan_name']}｜{c.status}" for c in shown}
     picks = st.multiselect(f"要刪除的案件（目前列出 {len(shown)} 件，可多選）", list(label), format_func=label.get)

@@ -50,7 +50,7 @@ MANUAL_EXTRA_CHECKS = (
 # 改了案件登錄相關程式（本檔、case_accounts、case_pages、subsidy_sso、suggestions）就把這個數字加 1，
 # 並同步改 app.py 的 _CASE_MODULES_REVISION：Streamlit 重新部署後只重跑 app.py，
 # 已載入記憶體的這些模組可能還是舊版，數字對不上時 app.py 會強制重新載入。
-MODULE_REVISION = 9
+MODULE_REVISION = 11
 
 ROLE_UNIT = "unit"            # 分隊承辦人
 ROLE_BATTALION = "battalion"  # 大隊
@@ -485,6 +485,14 @@ class BaseStore:
     def append_log(self, values):
         raise NotImplementedError
 
+    def append_logs(self, rows):
+        for r in rows:
+            self.append_log(r)
+
+    def write_rows(self, rows):
+        for row_no, cells in rows.items():
+            self.write_cells(row_no, cells)
+
     def read_log(self, limit=200):
         return []
 
@@ -546,8 +554,23 @@ class MemoryStore(BaseStore):
         return [dict(zip(LOG_HEADERS, r)) for r in self.log[1:][-limit:]]
 
 
+def _retry_sheet(fn, *args, **kwargs):
+    """Google 試算表每分鐘有讀寫次數上限，超過會回 429；伺服器偶爾也會回 5xx。等一下再試，最多約 15 秒。"""
+    import time
+    waits = (1, 2, 4, 8)
+    for n in range(len(waits) + 1):
+        try:
+            return fn(*args, **kwargs)
+        except Exception as exc:
+            code = getattr(getattr(exc, "response", None), "status_code", None)
+            if code not in (429, 500, 502, 503) or n == len(waits):
+                raise
+            time.sleep(waits[n])
+
+
 class SheetStore(BaseStore):
-    """Google 試算表。需要服務帳號，且試算表已分享給該帳號（編輯者）。"""
+    """Google 試算表。需要服務帳號，且試算表已分享給該帳號（編輯者）。
+    工作表物件會記住，不必每次都向 Google 查整本試算表的資訊（那也算一次讀取，容易超過每分鐘上限）。"""
 
     def __init__(self, spreadsheet_id, worksheet_name, service_account_info):
         try:
@@ -556,20 +579,22 @@ class SheetStore(BaseStore):
             raise StoreError("缺少 gspread 套件，請確認 requirements.txt") from exc
         try:
             client = gspread.service_account_from_dict(dict(service_account_info))
-            self.book = client.open_by_key(spreadsheet_id)
-            self.ws = self.book.worksheet(worksheet_name)
+            self.book = _retry_sheet(client.open_by_key, spreadsheet_id)
+            self.ws = _retry_sheet(self.book.worksheet, worksheet_name)
         except Exception as exc:
             raise StoreError(f"無法連到試算表：{type(exc).__name__}") from exc
         self._log_ws = None
+        self._tabs = {}          # 工作表名稱 → 工作表物件
+        self._missing = {}       # 工作表名稱 → 最近一次確認不存在的時間
 
     def read_all(self):
         # 表單預先放了到數萬列的勾選方塊，整張讀會很慢；只讀到「所屬大隊」欄（C）最後有字的那一列
-        last = max(len(self.ws.col_values(3)), HEADER_ROWS)
-        return self.ws.get(f"A1:{_col_letter(N_COLS - 1)}{last}")
+        last = max(len(_retry_sheet(self.ws.col_values, 3)), HEADER_ROWS)
+        return _retry_sheet(self.ws.get, f"A1:{_col_letter(N_COLS - 1)}{last}")
 
     def append_row(self, values):
-        res = self.ws.append_row(values, value_input_option="USER_ENTERED",
-                                 insert_data_option="INSERT_ROWS", table_range="A1")
+        res = _retry_sheet(self.ws.append_row, values, value_input_option="USER_ENTERED",
+                           insert_data_option="INSERT_ROWS", table_range="A1")
         rng = (res.get("updates") or {}).get("updatedRange", "")
         m = re.search(r"!\D+(\d+)", rng)
         if not m:
@@ -577,51 +602,67 @@ class SheetStore(BaseStore):
         return int(m.group(1))
 
     def write_cells(self, row_no, cells):
+        self.write_rows({row_no: cells})
+
+    def write_rows(self, rows):
+        """{列號: {欄位位置: 值}} 一次寫完（只算一次寫入）。"""
         from gspread.utils import rowcol_to_a1
-        data = [{"range": rowcol_to_a1(row_no, idx + 1), "values": [[val]]} for idx, val in cells.items()]
-        self.ws.batch_update(data, value_input_option="USER_ENTERED")
+        data = [{"range": rowcol_to_a1(r, idx + 1), "values": [[val]]}
+                for r, cells in rows.items() for idx, val in cells.items()]
+        if data:
+            _retry_sheet(self.ws.batch_update, data, value_input_option="USER_ENTERED")
 
     def _log(self):
         if self._log_ws is None:
-            try:
-                self._log_ws = self.book.worksheet(LOG_SHEET_NAME)
-            except Exception:
-                self._log_ws = self.book.add_worksheet(LOG_SHEET_NAME, rows=2000, cols=len(LOG_HEADERS))
-                self._log_ws.append_row(LOG_HEADERS)
+            ws = self._tab(LOG_SHEET_NAME, LOG_HEADERS)
+            self._log_ws = ws
         return self._log_ws
 
     def append_log(self, values):
-        self._log().append_row(values, value_input_option="RAW")
+        _retry_sheet(self._log().append_row, values, value_input_option="RAW")
+
+    def append_logs(self, rows):
+        if rows:
+            _retry_sheet(self._log().append_rows, [list(r) for r in rows], value_input_option="RAW")
 
     def read_log(self, limit=200):
-        rows = self._log().get_all_values()[1:][-limit:]
+        rows = _retry_sheet(self._log().get_all_values)[1:][-limit:]
         return [dict(zip(LOG_HEADERS, r)) for r in rows]
 
     def _tab(self, name, headers=None):
+        import time
         import gspread
+        if name in self._tabs:
+            return self._tabs[name]
+        # 不存在的工作表 5 分鐘內不再去問（例如還沒刪過案件時的「已刪除案件」）
+        if headers is None and time.time() - self._missing.get(name, 0) < 300:
+            return None
         try:
-            return self.book.worksheet(name)
+            ws = _retry_sheet(self.book.worksheet, name)
         except gspread.WorksheetNotFound:
             if headers is None:
+                self._missing[name] = time.time()
                 return None
-            ws = self.book.add_worksheet(name, rows=500, cols=len(headers))
-            ws.append_row(headers, value_input_option="RAW")
-            return ws
+            ws = _retry_sheet(self.book.add_worksheet, name, rows=500, cols=len(headers))
+            _retry_sheet(ws.append_row, list(headers), value_input_option="RAW")
+            self._missing.pop(name, None)
+        self._tabs[name] = ws
+        return ws
 
     def read_tab(self, name):
         ws = self._tab(name)
-        return ws.get_all_values() if ws else []
+        return _retry_sheet(ws.get_all_values) if ws else []
 
     def append_tab_rows(self, name, headers, rows):
         ws = self._tab(name, headers)
         if rows:
-            ws.append_rows([list(r) for r in rows], value_input_option="RAW")
+            _retry_sheet(ws.append_rows, [list(r) for r in rows], value_input_option="RAW")
 
     def update_tab_cells(self, name, row_no, cells):
         from gspread.utils import rowcol_to_a1
         ws = self._tab(name)
         data = [{"range": rowcol_to_a1(row_no, idx + 1), "values": [[val]]} for idx, val in cells.items()]
-        ws.batch_update(data, value_input_option="RAW")
+        _retry_sheet(ws.batch_update, data, value_input_option="RAW")
 
 
 def standard_header_row():
@@ -777,17 +818,26 @@ class CaseRegistry:
             raise RegistryError("找不到案件：" + "、".join(missing))
         heads = standard_header_row()
         rows = self.store.read_all()
-        done = []
+        skip = _bool_cols()
+        stamp = now_text()
+        backup, clear, logs = [], {}, []
         for no in wanted:
             case = by_no[no]
             raw = list(rows[case.row_no - 1]) if case.row_no - 1 < len(rows) else []
             raw += [""] * (N_COLS - len(raw))
-            self.store.append_tab_rows(DELETED_SHEET_NAME, DELETED_HEADERS + [h or f"欄{i + 1}" for i, h in enumerate(heads)],
-                                       [[now_text(), account.login, reason, no] + raw[:N_COLS]])
-            skip = _bool_cols()
-            self.store.write_cells(case.row_no, {i: ("FALSE" if i in skip else "") for i in range(N_COLS)})
-            self._log(account, no, "delete", {"plan_name": case["plan_name"], "note": f"刪除案件：{reason}"}, "管理者刪除")
-            done.append(no)
+            backup.append([stamp, account.login, reason, no] + raw[:N_COLS])
+            # A 欄不是系統欄位（試算表可能放了公式），不清
+            clear[case.row_no] = {i: ("FALSE" if i in skip else "") for i in range(1, N_COLS)}
+            logs.append([stamp, no, account.login, ROLE_LABELS[account.role], "刪除案件",
+                         f"計畫名稱：{case['plan_name']}；刪除案件：{reason}", "管理者刪除"])
+        # 先備份、再清空：備份失敗就不會清掉資料。全部合併成三次寫入，避免超過試算表每分鐘上限
+        self.store.append_tab_rows(DELETED_SHEET_NAME, DELETED_HEADERS + [h or f"欄{i + 1}" for i, h in enumerate(heads)], backup)
+        self.store.write_rows(clear)
+        try:
+            self.store.append_logs(logs)
+        except Exception:
+            self.log_failed = True
+        done = list(wanted)
         return done
 
     # ---- 編號
