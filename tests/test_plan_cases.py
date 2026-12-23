@@ -43,7 +43,7 @@ class ActivityTypeTests(unittest.TestCase):
         self.assertIn("activity", pg.PLAN_TYPES)
         self.assertEqual(pg.PLAN_TYPES["training"]["audience_label"], "參訓對象")
         self.assertEqual(pg.PLAN_TYPES["activity"]["audience_label"], "參加對象")
-        self.assertEqual(pg.MODULE_REVISION, 19)
+        self.assertEqual(pg.MODULE_REVISION, 20)
 
     def test_activity_sections_use_activity_wording_and_skip_award(self):
         ctx = _activity(purpose="表彰績優人員", method="（一）績優表揚。\n（二）頒獎。")
@@ -336,9 +336,14 @@ class MultiSourceAndEquipmentTests(unittest.TestCase):
         self.assertIn("林議員建議縣府補助新臺幣參萬元整", fund)
         self.assertIn("卑南鄉公所陳代表建議卑南鄉公所補助新臺幣貳萬元整", fund)
         body = pg.submission_body(ctx)
-        self.assertIn("擬由本縣林議員建議縣府補助經費新台幣30,000元整及卑南鄉公所陳代表建議卑南鄉公所補助新台幣20,000元整", body[1])
+        self.assertIn("同時向多個機關申請補（捐）助，經費來源計2筆如下", body[1])
+        self.assertIn("（一）本縣林議員建議縣府補助經費新台幣30,000元整。", body)
+        self.assertIn("（二）卑南鄉公所陳代表建議卑南鄉公所補助新台幣20,000元整。", body)
+        self.assertIn(pg.MULTI_SOURCE_NOTE, pg.fund_paras(ctx))
+        self.assertEqual(pg.fund_paras(ctx)[1], "（一）林議員建議縣府補助新臺幣參萬元整。")
+        self.assertIn(pg.MULTI_SOURCE_NOTE, pg.markdown_preview(ctx))
         self.assertIn("臺東縣議員建議補助活動類案件建議表、115年卑南鄉代表建議補助活動、工程或設備類案件建議表及"
-                      "臺東縣消防局訓練安全計畫與檢核表等資料各1份。", body[2])
+                      "臺東縣消防局訓練安全計畫與檢核表等資料各1份。", next(x for x in body if x.startswith("三、")))
         self.assertTrue(pg.submission_subject(ctx).endswith("，陳請核示。"))
 
     def test_single_source_keeps_old_wording(self):
@@ -359,7 +364,7 @@ class MultiSourceAndEquipmentTests(unittest.TestCase):
     def test_awards_add_clause_and_personnel_office(self):
         ctx = self._mixed()
         body = pg.submission_body(ctx)
-        self.assertTrue(body[3].startswith("四、本案辦理完竣相關出力人員依本局「消防專業人員獎懲標準表」規定辦理獎懲作業。"))
+        self.assertTrue(any(line.startswith("四、本案辦理完竣相關出力人員依本局「消防專業人員獎懲標準表」規定辦理獎懲作業。") for line in body))
         self.assertIn("（一）大隊督辦人員2名：嘉獎1次。", body)
         self.assertIn("（二）分隊承辦人員1名：嘉獎2次。", body)
         self.assertTrue(body[-1].startswith("五、陳核後"))

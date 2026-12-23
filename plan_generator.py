@@ -26,7 +26,7 @@ from subsidy_check import (
 
 # app.py 用這個數字判斷記憶體裡的模組是不是舊版。Streamlit Cloud 重新部署時
 # 常常只重跑 app.py，sys.modules 仍留著上一版 plan_generator。
-MODULE_REVISION = 19
+MODULE_REVISION = 20
 
 PLAN_TYPES = {
     "training": {
@@ -1640,6 +1640,34 @@ def attachment_labels(ctx):
     return sched, budget, roster
 
 
+MULTI_SOURCE_NOTE = "本案同時向多個機關申請補（捐）助，已列明全部經費及各機關補（捐）助金額；各項補助款依經費概算表各項金額比例支應，同一項目不重複申請補助。"
+
+
+def paying_sources(ctx):
+    return [s_ for s_ in ctx.sources if s_["amount"] > 0]
+
+
+def is_multi_source(ctx):
+    """有兩筆以上補助來源（議員、代表、直接補助都算）。"""
+    return len(paying_sources(ctx)) >= 2
+
+
+def fund_paras(ctx):
+    """計畫書經費段。多個補助來源時逐筆列明來源與金額、自籌款，並敘明不重複申請（議員建議表申辦注意事項）。"""
+    if not is_multi_source(ctx):
+        return [fund_text(ctx)]
+    budget_label = attachment_labels(ctx)[1]
+    srcs = paying_sources(ctx)
+    lines = [f"本案{ctx.info['kind_word']}經費共計新臺幣{to_cn_amount(ctx.total)}元整（如{budget_label}），"
+             f"補助經費來源計{len(srcs)}筆，明細如下："]
+    for n, src in enumerate(srcs):
+        lines.append(f"（{_CN_PLAIN[n]}）{source_phrase(src)}。")
+    if ctx.self_fund > 0.5:
+        lines.append(f"（{_CN_PLAIN[len(srcs)]}）其餘新臺幣{to_cn_amount(ctx.self_fund)}元整由{ctx.unit}自行籌措。")
+    lines.append(MULTI_SOURCE_NOTE)
+    return lines
+
+
 def fund_text(ctx):
     budget_label = attachment_labels(ctx)[1]
     clauses = "、".join(source_phrase(src) for src in ctx.sources)
@@ -1667,7 +1695,7 @@ def _activity_sections(ctx):
         out.append(("活動內容", [line.strip() for line in ctx.method.strip().split("\n") if line.strip()]))
     if has_schedule_attachment(ctx):
         out.append(("活動流程", [f"詳如{attachment_labels(ctx)[0]}。"]))
-    out.append(("活動經費", [fund_text(ctx)]))
+    out.append(("活動經費", fund_paras(ctx)))
     if ctx.rules.strip():
         out.append(("注意事項", [line.strip() for line in ctx.rules.strip().split("\n") if line.strip()]))
     if ctx.supervisor.strip():
@@ -1703,7 +1731,7 @@ def _equipment_sections(ctx):
     ]
     if ctx.end:
         out.append(("預計完成日期", [f"{roc_date(ctx.end)}前完成購置及驗收。"]))
-    out.append(("購置經費", [fund_text(ctx)]))
+    out.append(("購置經費", fund_paras(ctx)))
     out.append(("驗收及管理", ["設備購置完成後依規定辦理驗收，並列入財產管理，由" + ctx.unit.strip() + "指定專人保管維護。"]))
     if ctx.supervisor.strip():
         out.append(("督導考核", [_end(ctx.supervisor)]))
@@ -1742,7 +1770,7 @@ def sections(ctx):
         out.append(("訓練師資", [_end(ctx.instructors)]))
     out += [
         ("訓練課程", ["詳如附件一。"]),
-        ("訓練經費", [fund_text(ctx)]),
+        ("訓練經費", fund_paras(ctx)),
         ("規定事項", ru.split("\n")),
     ]
     if ctx.supervisor.strip():
@@ -2318,16 +2346,25 @@ def _submission_fund(ctx):
     else:
         head = f"辦理本案所需經費計約{_yuan_zheng(ctx.total)}"
         tail = "（詳經費概算表）"
+    basis = str(getattr(ctx, "procurement_basis", "") or "").strip()
+    if is_multi_source(ctx):
+        srcs = paying_sources(ctx)
+        subs = [f"（{_CN_PLAIN[n]}）{_source_clause(src)}。" for n, src in enumerate(srcs)]
+        if ctx.self_fund >= 0.5:
+            subs.append(f"（{_CN_PLAIN[len(srcs)]}）餘不足經費{_yuan_zheng(ctx.self_fund)}自籌。")
+        text = f"{head}，本案同時向多個機關申請補（捐）助，經費來源計{len(srcs)}筆如下{tail}，同一項目不重複申請補助："
+        if basis:
+            subs.append(basis)
+        return text, subs
     text = head
     if clauses:
         text += f"，擬由{clauses}"
     if ctx.self_fund >= 0.5:
         text += "，餘不足經費自籌"
     text += tail + "。"
-    basis = str(getattr(ctx, "procurement_basis", "") or "").strip()
     if basis:
         text += basis
-    return text
+    return text, []
 
 
 def _qty_text(q):
@@ -2401,7 +2438,7 @@ def submission_close(ctx):
 
 def submission_sections(ctx):
     """陳報內容各點 [(編號, 本文, [子項])]：緣由、經費、檢陳資料、獎懲（有才列）、陳核後辦理。"""
-    parts = [(_submission_reason(ctx), []), (_submission_fund(ctx), []), (_submission_attach_sentence(ctx), [])]
+    parts = [(_submission_reason(ctx), []), _submission_fund(ctx), (_submission_attach_sentence(ctx), [])]
     award = award_breakdown(ctx)
     if award:
         subs = [f"（{_CN_PLAIN[n]}）{role}{count}名：{kind}{times}次。" for n, (role, count, kind, times) in
