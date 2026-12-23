@@ -7,10 +7,10 @@
       "title": "義消專長資料庫定期維護",
       "owner": "廖昱翔科員",
       "status": "常態辦理",
-      "update_highlight": "最新重點",
-      "content_detail": "SOP內容",
-      "doc_links": "https://link",
-      "last_updated": "2026-08-31 23:14:32"
+      "update_highlight": "★ 服務證全面換發：本單位資料核對完成後，請到「義消服務證管理」按「自動取號」；新證 116 年 1 月 1 日發證、有效至 118 年 12 月 31 日。",
+      "content_detail": "### 義消專長資料庫管理系統\n詳細操作請參閱 [義消專長資料庫管理系統操作手冊](https://claude.ai/artifact/3LUXRN34oyUFfR3cbgYtnh)。",
+      "doc_links": "義消專長資料庫管理系統操作手冊: https://claude.ai/artifact/3LUXRN34oyUFfR3cbgYtnh\n義消專長資料庫入口: https://ttfd-volunteer.streamlit.app/",
+      "last_updated": "2026-12-23 20:50:00"
     },
     {
       "id": 65,
@@ -19,10 +19,10 @@
       "title": "韌性臺灣－強化各類型義消科技化訓練與精進裝備中程計畫",
       "owner": "廖昱翔科員、林威宇小隊長",
       "status": "執行中",
-      "update_highlight": "⚠️ 115年計畫包含購置裝備訓練，相關核銷作業預計 9 月中函報消防署！",
+      "update_highlight": "⚠️ 116 年義消訓練改用「116年義消訓練管制系統」管制：後勤管理中心訓練請於 115 年 12 月 25 日前填報期程，其他場次依操作手冊附表期限填報！",
       "content_detail": "### 中程計畫執行 SOP 與期程管制\n1. **計畫內容**：115 年中程計畫重點包含「購置裝備」與「科技化模組訓練」。\n2. **訓練進度**：各梯次辦理進度及管制期限請參閱 [訓練部分列表及辦理執行狀況與期限](https://reurl.cc/AX22qd)。\n3. **核銷作業**：相關核銷作業預計於 **9 月中旬** 函報內政部消防署辦理。",
-      "doc_links": "訓練部分列表及辦理執行狀況與期限: https://reurl.cc/AX22qd",
-      "last_updated": "2026-08-30 08:00:00"
+      "doc_links": "116年義消訓練管制系統操作手冊: https://claude.ai/artifact/JexdPA4wxFrSeBS4fFTSgR\n116年義消訓練管制系統: https://script.google.com/a/macros/eoc.ttfd.gov.tw/s/AKfycby6-5x3YkVqkUgw9cjORSkU1OsUPV6SZeCDG3ANtEhp0gZ4iuazr43CKBveXRmF_vBY/exec",
+      "last_updated": "2026-12-23 20:50:00"
     },
     {
       "id": 66,
@@ -30,11 +30,11 @@
       "subcategory": "業務評核",
       "title": "115年義消評核",
       "owner": "廖昱翔科員、林威宇小隊長",
-      "status": "規劃中",
-      "update_highlight": "★ 115年義消評核表、重點說明及各項指標資料已彙整，請各分隊依期程備妥佐證資料！",
+      "status": "執行中",
+      "update_highlight": "★ 請各分隊從入口網站進入評核系統填報自評表並上傳佐證，本局於 12 月底辦理評核；業務科複評完成後成績才會計入大隊平均！",
       "content_detail": "### 115年度義消工作評核作業 SOP\n1. **評核對象**：各大隊、中隊、分隊年度組織健全度、協勤成效、訓練出席率及各項業務推動成果。\n2. **四大評核重點**：\n   - 組織編組與人事資料維護完整度\n   - 常年訓練與專業訓練參訓率\n   - 救災協勤出勤安全管制與紀錄\n   - 經費運用與裝備器材保管維護\n3. **表件備妥**：各分隊依評核評分表及重點說明備齊佐證資料（評核表及資料連結待補）。",
-      "doc_links": "評核表及重點說明: (待補)\n各項評核資料連結: (待補)",
-      "last_updated": "2026-08-30 08:00:00"
+      "doc_links": "義消評核自評表填報系統操作手冊: https://claude.ai/artifact/2MNFn9mzfqAvoKuByCBuv2",
+      "last_updated": "2026-12-23 20:50:00"
     },
     {
       "id": 67,
@@ -663,7 +663,7 @@
     "subsidy-guide-v1",
     "subsidy-guide-v2"
   ],
-  "export_time": "2026-11-19 15:15:29",
+  "export_time": "2026-12-23 12:50:00",
   "organization": "臺東縣消防局民力運用及訓練科",
   "assigned_tasks": [
     {
@@ -677,5 +677,5 @@
     }
   ],
   "unit_signins": [],
-  "backup_created_at": "2026-11-19 23:15:29 (台灣時間)"
+  "backup_created_at": "2026-12-23 20:50:00 (台灣時間)"
 }
