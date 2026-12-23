@@ -319,7 +319,7 @@ class WorkflowGuardTests(unittest.TestCase):
         self.store.write_cells(self.reg.get(legacy).row_no, {cr.FIELDS["approve_status"][0]: "核准"})
         old = self.reg.get(legacy)
         self.assertEqual(old["approve_status"], "核准")
-        self.assertEqual((old.status, cr.pending_for(old)), ("補捐單位已核准", cr.ROLE_BATTALION))
+        self.assertEqual((old.status, cr.pending_for(old)), ("補捐單位已核准", cr.ROLE_SECTION))   # 核准函還沒回寄：仍在承辦科室
         self.reg.update_stage(self.bn, legacy, "settle_first", {"settle_first_result": "通過"})
 
         stuck = self._receive("自由文字")
@@ -771,3 +771,59 @@ class SheetErrorTextTests(unittest.TestCase):
         self.assertIn("1,000 萬格", t)
         self.assertIn("代碼 400", t)
         self.assertIn("請稍後", cr.sheet_error_text(ValueError("x")))
+
+
+
+class ExecutionFlowTests(unittest.TestCase):
+    """核准且核准函回寄分隊後，案件交回分隊執行；分隊送核銷後才輪到大隊核銷初審。"""
+
+    def setUp(self):
+        self.reg = cr.CaseRegistry(cr.MemoryStore(), today=date(2026, 10, 27))
+        self.unit = acct(cr.ROLE_UNIT)
+        self.other_unit = acct(cr.ROLE_UNIT, "u2", unit="泰源分隊")
+        self.bn = acct(cr.ROLE_BATTALION, "bn", display="邱")
+        self.sec = acct(cr.ROLE_SECTION, "搶救", battalion="", unit="災害搶救科")
+        self.no = self.reg.submit(self.unit, sample(section_dept="災害搶救科"))
+        self.reg.update_stage(self.bn, self.no, "first_review", _passed_review())
+        self.reg.update_stage(self.sec, self.no, "second_review", {"received": True, "apply_doc_no": "字1"})
+
+    def test_letter_back_returns_case_to_unit_then_battalion(self):
+        self.reg.update_stage(self.sec, self.no, "reply", {"approve_status": cr.APPROVED, "approve_no": "府1"})
+        c = self.reg.get(self.no)
+        self.assertEqual((c.status, cr.pending_for(c)), (cr.APPROVED, cr.ROLE_SECTION))
+        self.reg.update_stage(self.sec, self.no, "reply", {"letter_back": "已回寄"})
+        c = self.reg.get(self.no)
+        self.assertEqual((c.status, cr.pending_for(c)), (cr.EXECUTING, cr.ROLE_UNIT))
+        self.assertIn(self.no, [x.case_no for x in self.reg.action_cases(self.unit)])
+        self.assertNotIn(self.no, [x.case_no for x in self.reg.action_cases(self.bn)])
+        with self.assertRaises(cr.RegistryError):
+            self.reg.submit_settlement(self.other_unit, self.no)
+        with self.assertRaises(cr.RegistryError):
+            self.reg.resubmit(self.unit, self.no, {"plan_name": "改名"})
+        self.reg.submit_settlement(self.unit, self.no, "活動已辦理完竣")
+        c = self.reg.get(self.no)
+        self.assertEqual((c.status, cr.pending_for(c)), (cr.SETTLE_WAITING, cr.ROLE_BATTALION))
+        self.assertIn(self.no, [x.case_no for x in self.reg.action_cases(self.bn)])
+        # 大隊只存審核人員、沒選結果：不會把送核銷清掉
+        self.reg.update_stage(self.bn, self.no, "settle_first", {"settle_first_result": "", "settle_first_by": "邱"})
+        self.assertEqual(self.reg.get(self.no).status, cr.SETTLE_WAITING)
+        # 核銷退回 → 分隊修正再送
+        self.reg.update_stage(self.bn, self.no, "settle_first", {"settle_first_result": "退回分隊修正"}, return_reason="缺收據")
+        c = self.reg.get(self.no)
+        self.assertEqual(cr.pending_for(c), cr.ROLE_UNIT)
+        self.reg.submit_settlement(self.unit, self.no)
+        self.reg.update_stage(self.bn, self.no, "settle_first", {"settle_first_result": "通過"})
+        self.reg.update_stage(self.sec, self.no, "settle_second", {"settle_status": "已函發"})
+        self.assertEqual(self.reg.get(self.no).status, "已結案")
+
+    def test_old_letter_values_count_as_returned(self):
+        self.assertEqual(cr.normalize_letter_back("是"), "已回寄")
+        self.assertEqual(cr.normalize_letter_back("已寄"), "已回寄")
+        self.assertEqual(cr.normalize_letter_back("尚未"), "尚未回寄")
+        self.reg.update_stage(self.sec, self.no, "reply", {"approve_status": cr.APPROVED})
+        self.reg.store.write_cells(self.reg.get(self.no).row_no, {cr.FIELDS["letter_back"][0]: "是"})
+        self.assertEqual(self.reg.get(self.no).status, cr.EXECUTING)
+
+    def test_cannot_send_before_approval(self):
+        with self.assertRaises(cr.RegistryError):
+            self.reg.submit_settlement(self.unit, self.no)

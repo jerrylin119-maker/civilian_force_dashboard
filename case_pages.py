@@ -37,10 +37,10 @@ STAGE_WIDGETS = {
                                              "lead", None),
                       ("section_officer", "承辦人", "text", None),
                       ("apply_doc_no", "申請補助發文字號（陳報單收文字號）（多筆請換行）", "area", None)],
-    "reply": [("approve_status", "補助單位核准進度（函文給補捐單位後選「本局已函文」，案件進入補捐小組審核；要做核銷初審請選「補捐單位已核准」）",
+    "reply": [("approve_status", "補助單位核准進度（函文給補捐單位後選「本局已函文」，案件進入補捐小組審核；核准後選「補捐單位已核准」，核准函回寄分隊後下方選「已回寄」，案件交回分隊執行）",
                "approve", None),
               ("approve_no", "核准案號（或公文文號）", "area", None),
-              ("approve_amount", "核准金額", "area", None), ("letter_back", "核准函是否回寄分隊", "text", None)],
+              ("approve_amount", "核准金額", "area", None), ("letter_back", "核准函是否回寄分隊（選「已回寄」，案件交回分隊執行計畫）", "letter", None)],
     "settle_first": [("settle_first_result", "核銷初審結果", "select", [""] + cr.FIRST_REVIEW_RESULTS),
                      ("settle_first_by", "審核人員（留空會填您的名稱）", "text", None),
                      ("return_reason", "退回原因（選「退回分隊修正」時必填，會顯示給分隊）", "area", None)],
@@ -409,7 +409,13 @@ def _stage_form(reg, acct, case, stage, expanded):
                 st.caption("要選「通過」，上面每一項都要勾。沒勾的請改選「退回分隊修正」並寫原因。")
             for key, label, kind, opts in widgets:
                 cur = case[key]
-                if kind == "lead":
+                if kind == "letter":
+                    opts = list(cr.LETTER_BACK_CHOICES)
+                    start = cr.normalize_letter_back(cur)
+                    vals[key] = st.selectbox(label, opts, index=opts.index(start) if start in opts else 0)
+                    if cur and start != cur:
+                        st.caption(f"目前試算表記的是「{cur}」，先視同「{start}」，按儲存後改成標準寫法。")
+                elif kind == "lead":
                     opts = cr.lead_choices(case)
                     start = cur or (acct.battalion if acct.role == cr.ROLE_BATTALION else acct.unit)
                     vals[key] = st.selectbox(label, opts, index=opts.index(start) if start in opts else 0)
@@ -681,19 +687,50 @@ def _page_handle(reg, acct):
     _show_team_status(reg, case)
     _render_submission_summary(reg, acct, case)
     if acct.role == cr.ROLE_UNIT:
-        if cr.pending_for(case) == cr.ROLE_UNIT:
+        if case.status in (cr.EXECUTING, "核銷退回分隊修正"):
+            _settle_submit_form(reg, acct, case)
+        elif case.status == cr.SETTLE_WAITING:
+            st.info("已送核銷，等大隊核銷初審。")
+        elif cr.pending_for(case) == cr.ROLE_UNIT:
             _resubmit_form(reg, acct, case)
         else:
             st.info("這件案子目前不需要分隊處理。")
         return
     current = {"待大隊初審": "first_review", "待業務科收件": "second_review", "業務科複審中（已收件）": "reply",
                "待大隊收件": "second_review", "大隊複審中（已收件）": "reply",
-               cr.APPROVED: "settle_first", "核銷複審中": "settle_second"}.get(case.status)
+               cr.APPROVED: "reply", cr.SETTLE_WAITING: "settle_first", "核銷複審中": "settle_second"}.get(case.status)
     for stage in STAGE_ORDER:
         if reg.can_edit(acct, stage, case):
             _stage_form(reg, acct, case, stage, expanded=(stage == current))
         elif reg.can_edit(acct, stage, case, ignore_lock=True):
             _stage_readonly(case, stage)
+
+
+def _settle_submit_form(reg, acct, case):
+    """核准函回寄後，案件交回分隊執行；辦完、核銷資料送大隊後按鈕通知大隊核銷初審。"""
+    if case.status == cr.EXECUTING:
+        st.success(f"補捐單位已核准（核准案號：{case['approve_no'] or '—'}；核准金額：{case['approve_amount'] or '—'}），"
+                   "核准函已回寄分隊。請依計畫辦理活動或購置設備。")
+    else:
+        st.warning("核銷被大隊退回，請依退回原因修正核銷資料後再送一次。")
+    st.markdown("##### ⑤ 執行計畫與送核銷")
+    st.caption("活動辦理完竣（或設備購置完成）、核銷資料備齊送大隊後，按下方按鈕通知大隊做核銷初審。")
+    with st.form(f"settle_submit_{case.case_no}"):
+        note = st.text_input("說明（選填，例：活動已於 2 月 5 日辦理完竣，核銷資料已送大隊）")
+        sure = st.checkbox("活動已辦理完竣（設備已購置），核銷資料已備齊送大隊")
+        go = st.form_submit_button("📤 送大隊核銷初審", type="primary")
+    if go:
+        if not sure:
+            st.error("請先勾選確認核銷資料已備齊。")
+            return
+        try:
+            reg.submit_settlement(acct, case.case_no, note)
+        except cr.RegistryError as exc:
+            st.error(str(exc))
+            return
+        invalidate_cases(reg)
+        st.session_state["case_flash"] = "已送大隊核銷初審。"
+        st.rerun()
 
 
 def _resubmit_form(reg, acct, case):

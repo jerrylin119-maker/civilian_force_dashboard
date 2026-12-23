@@ -50,7 +50,7 @@ MANUAL_EXTRA_CHECKS = (
 # 改了案件登錄相關程式（本檔、case_accounts、case_pages、subsidy_sso、suggestions）就把這個數字加 1，
 # 並同步改 app.py 的 _CASE_MODULES_REVISION：Streamlit 重新部署後只重跑 app.py，
 # 已載入記憶體的這些模組可能還是舊版，數字對不上時 app.py 會強制重新載入。
-MODULE_REVISION = 13
+MODULE_REVISION = 14
 
 ROLE_UNIT = "unit"            # 分隊承辦人
 ROLE_BATTALION = "battalion"  # 大隊
@@ -132,6 +132,13 @@ SENT_TO_COUNTY = "本局已函文"          # 科室函文給補捐單位（縣�
 APPROVE_REVIEWING = "補捐單位審核中"
 APPROVED = "補捐單位已核准"             # 選這個，大隊才能做核銷初審
 NOT_GRANTED = "未獲補助（入案研議）"
+# 核准函回寄分隊：選「已回寄」，案件交回分隊執行計畫（辦活動、購置設備）
+LETTER_BACK_DONE = "已回寄"
+LETTER_BACK_CHOICES = ("", LETTER_BACK_DONE, "尚未回寄")
+EXECUTING = "分隊執行計畫中（已核准）"
+# 分隊辦完活動或購置完成、核銷資料送大隊後按「送核銷」，寫在核銷初審結果欄，等大隊審
+SETTLE_SUBMITTED = "分隊已送核銷"
+SETTLE_WAITING = "待大隊核銷初審"
 
 STAGE_PREREQ = {
     "second_review": ("first_result", "通過"),
@@ -716,6 +723,18 @@ class Case:
         return case_status(self)
 
 
+def normalize_letter_back(value):
+    """核准函是否回寄分隊：舊資料的「是、V、已寄」等都視為已回寄。"""
+    v = _clean(value)
+    if not v:
+        return ""
+    if any(k in v for k in ("未", "否", "尚", "沒")):
+        return "尚未回寄"
+    if "已" in v or v.upper() in ("是", "V", "TRUE", "Y", "YES", "有", "1"):
+        return LETTER_BACK_DONE
+    return v
+
+
 def case_status(case):
     """由各階段欄位推出目前進度（不另存，避免與欄位不一致）。"""
     raw_settle = _clean(case["settle_status"])
@@ -726,11 +745,16 @@ def case_status(case):
     r = _clean(case["settle_first_result"])
     if r == "通過":
         return "核銷複審中"
+    if r == SETTLE_SUBMITTED:
+        return SETTLE_WAITING
     if r:
         return "核銷退回分隊修正" if "退回" in r else f"核銷初審：{r}"
     raw_approve = _clean(case["approve_status"])
     if raw_approve:
-        return normalize_approve_status(raw_approve)
+        approve = normalize_approve_status(raw_approve)
+        if approve == APPROVED and normalize_letter_back(case["letter_back"]) == LETTER_BACK_DONE:
+            return EXECUTING         # 核准函已回寄：交回分隊辦活動、購置
+        return approve
     if _truthy(case["received"]):
         return "大隊複審中（已收件）" if battalion_led(case) else "業務科複審中（已收件）"
     fr = _clean(case["first_result"])
@@ -764,9 +788,9 @@ def pending_for(case):
     st = case_status(case)
     if st == "已結案":
         return None
-    if st.startswith("退回") or st == "核銷退回分隊修正":
+    if st.startswith("退回") or st in ("核銷退回分隊修正", EXECUTING):
         return ROLE_UNIT
-    if st == "待大隊初審" or (st == APPROVED and not _clean(case["settle_first_result"])):
+    if st in ("待大隊初審", SETTLE_WAITING):
         return ROLE_BATTALION
     if battalion_led(case):
         return ROLE_BATTALION
@@ -1187,6 +1211,11 @@ class CaseRegistry:
             clean["approve_status"] = _coerce_progress(
                 clean["approve_status"], case["approve_status"], APPROVE_STATUS_CHOICES,
                 normalize_approve_status, "核准進度")
+        if "letter_back" in clean:
+            clean["letter_back"] = normalize_letter_back(clean["letter_back"])
+        if stage == "settle_first" and not clean.get("settle_first_result") \
+                and _clean(case["settle_first_result"]) == SETTLE_SUBMITTED:
+            clean["settle_first_result"] = SETTLE_SUBMITTED      # 大隊只改其他欄位時，不要把「分隊已送核銷」清掉
         if "settle_status" in clean:
             clean["settle_status"] = _coerce_progress(
                 clean["settle_status"], case["settle_status"], SETTLE_STATUS_CHOICES,
@@ -1195,7 +1224,7 @@ class CaseRegistry:
         if stage == "first_review" or stage == "settle_first":
             res_key = "first_result" if stage == "first_review" else "settle_first_result"
             by_key = "first_by" if stage == "first_review" else "settle_first_by"
-            if clean.get(res_key) not in FIRST_REVIEW_RESULTS + [""]:
+            if clean.get(res_key) not in FIRST_REVIEW_RESULTS + ["", SETTLE_SUBMITTED]:
                 raise RegistryError("審核結果只能是「通過」或「退回分隊修正」")
             if clean.get(res_key) and not clean.get(by_key):
                 clean[by_key] = account.label
@@ -1243,8 +1272,8 @@ class CaseRegistry:
         if not self.can_edit(account, "submit", case):
             raise RegistryError("這不是您的案件")
         _require_password_changed(account)
-        if pending_for(case) != ROLE_UNIT and account.role == ROLE_UNIT:
-            raise RegistryError("只有被退回的案件可以修改")
+        if not case_status(case).startswith("退回") and account.role == ROLE_UNIT:
+            raise RegistryError("只有初審被退回的案件可以修改登錄內容")
         merged = {k: case[k] for k in FIELDS if FIELDS[k][2] == "submit"}
         merged.update({k: v for k, v in data.items() if k in merged})
         errs = self.validate_submission(merged)
@@ -1257,7 +1286,7 @@ class CaseRegistry:
             if _clean(case[k]) != _clean(new):
                 cells[FIELDS[k][0]] = new
                 diff[k] = f"{_clean(case[k])} → {new}"
-        if pending_for(case) == ROLE_UNIT:
+        if case_status(case).startswith("退回"):
             for k in ("first_result", "first_by"):
                 cells[FIELDS[k][0]] = ""
             diff["first_result"] = f"{_clean(case['first_result'])} → （重送大隊初審）"
@@ -1267,6 +1296,28 @@ class CaseRegistry:
             self.store.write_cells(case.row_no, cells)
         self._log(account, case_no, "submit", diff, "分隊修正")
         return diff
+
+    # ---- 分隊執行計畫、送核銷
+    def submit_settlement(self, account, case_no, note=""):
+        """分隊辦完活動（或購置完成）、核銷資料送大隊後，通知大隊做核銷初審。核銷被退回時修正後再送一次。"""
+        case = self.get(case_no)
+        if case is None:
+            raise RegistryError(f"找不到案件 {case_no}")
+        if account.role != ROLE_UNIT or not self.can_view(account, case):
+            raise RegistryError("只有申請的分隊可以送核銷")
+        _require_password_changed(account)
+        st_ = case_status(case)
+        if st_ not in (EXECUTING, "核銷退回分隊修正"):
+            raise RegistryError("補捐單位核准、核准函回寄分隊之後才能送核銷" if st_ != SETTLE_WAITING else "已經送核銷，等大隊核銷初審")
+        before = _clean(case["settle_first_result"])
+        with self._lock:
+            self.store.write_cells(case.row_no, {FIELDS["settle_first_result"][0]: SETTLE_SUBMITTED,
+                                                 FIELDS["settle_first_by"][0]: ""})
+        changes = {"settle_first_result": f"{before} → {SETTLE_SUBMITTED}"}
+        if _clean(note):
+            changes["note"] = _clean(note)
+        self._log(account, case_no, "settle_first", changes, "分隊送核銷")
+        return changes
 
     # ---- 補捐小組
     def team_records(self):

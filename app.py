@@ -43,7 +43,7 @@ if not all(hasattr(db, _n) for _n in ("ensure_compliance_data_initialized", "get
 
 # 案件登錄相關模組也一樣：重新部署後可能還是舊版（例如階段名稱、選項沒更新）。
 # 版本號對不上就依相依順序重新載入，不必手動 Reboot app。
-_CASE_MODULES_REVISION = 13
+_CASE_MODULES_REVISION = 14
 if getattr(case_registry, "MODULE_REVISION", 0) != _CASE_MODULES_REVISION:
     import case_accounts as _ca
     import suggestions as _sg
