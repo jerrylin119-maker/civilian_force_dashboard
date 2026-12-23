@@ -836,6 +836,48 @@ def _page_accounts(book, acct):
     } for a in accounts]), use_container_width=True, hide_index=True)
 
 
+def _page_delete(reg, acct):
+    """管理者刪除案件（例如測試案件）。整列先備份到「已刪除案件」工作表，再從案件表清空。"""
+    if not acct.is_admin:
+        st.warning("只有管理者可以刪除案件。")
+        return
+    st.markdown("#### 🗑️ 刪除案件")
+    st.caption("用來清掉測試案件或誤登錄的案件。刪除後案件從案件總表消失，各單位都看不到；"
+               "整列原始資料會先備份到試算表的「已刪除案件」工作表（需要時可人工還原），刪除動作也會記入異動紀錄。"
+               "刪掉的案號不會再分配給新案件。")
+    cases = sorted(reg.cases(), key=lambda c: c.case_no)
+    if not cases:
+        st.info("目前沒有案件。")
+        return
+    only_test = st.checkbox("只列出名稱含「測試」的案件", value=True)
+    shown = [c for c in cases if not only_test or "測試" in c["plan_name"]]
+    if not shown:
+        st.info("沒有名稱含「測試」的案件；取消上面的勾選可列出全部案件。")
+        return
+    label = {c.case_no: f"{c.case_no}｜{c['unit']}｜{c['plan_name']}｜{c.status}" for c in shown}
+    picks = st.multiselect(f"要刪除的案件（目前列出 {len(shown)} 件，可多選）", list(label), format_func=label.get)
+    reason = st.text_input("刪除原因（必填）", placeholder="例：說明會示範用測試案件")
+    if picks:
+        st.dataframe(pd.DataFrame([{"案件編號": n, "說明": label[n].split("｜", 1)[1]} for n in picks]),
+                     use_container_width=True, hide_index=True)
+    sure = st.checkbox(f"我確認要刪除上面 {len(picks)} 件案件" if picks else "我確認要刪除選取的案件")
+    if st.button("🗑️ 刪除", type="primary", disabled=not (picks and reason.strip() and sure)):
+        try:
+            done = reg.delete_cases(acct, picks, reason)
+        except cr.RegistryError as exc:
+            st.error(str(exc))
+            return
+        invalidate_cases(reg)
+        st.success(f"已刪除 {len(done)} 件：{'、'.join(done)}。原始資料已備份到「已刪除案件」工作表。")
+        if getattr(reg, "log_failed", False):
+            st.warning("異動紀錄寫入失敗，請到試算表確認。")
+    rec = reg.deleted_records()
+    if rec:
+        with st.expander(f"已刪除的案件（{len(rec)} 件）"):
+            st.dataframe(pd.DataFrame([{k: r.get(k, "") for k in ("刪除時間", "刪除者", "刪除原因", "案件編號", "計畫名稱")}
+                                       for r in reversed(rec)]), use_container_width=True, hide_index=True)
+
+
 # ---------------------------------------------------------------- 建議修正
 SUGGEST_CACHE_TTL = 30
 AI_POLISH_LIMIT = 10      # 每個連線最多請 AI 整理幾次
@@ -1066,6 +1108,7 @@ def render_case_registry_page(pg=None):
     pages.append("💡 建議修正")
     if acct.is_admin:
         pages.append("🔧 帳號管理")
+        pages.append("🗑️ 刪除案件")
     pages.append("🔑 更改密碼")
     if st.session_state.get("case_nav") not in pages:
         st.session_state["case_nav"] = pages[0]
@@ -1082,5 +1125,7 @@ def render_case_registry_page(pg=None):
         _page_suggest(reg, acct)
     elif nav == "🔧 帳號管理":
         _page_accounts(book, acct)
+    elif nav == "🗑️ 刪除案件":
+        _page_delete(reg, acct)
     else:
         _page_password(book, acct)

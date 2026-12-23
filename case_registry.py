@@ -50,7 +50,7 @@ MANUAL_EXTRA_CHECKS = (
 # 改了案件登錄相關程式（本檔、case_accounts、case_pages、subsidy_sso、suggestions）就把這個數字加 1，
 # 並同步改 app.py 的 _CASE_MODULES_REVISION：Streamlit 重新部署後只重跑 app.py，
 # 已載入記憶體的這些模組可能還是舊版，數字對不上時 app.py 會強制重新載入。
-MODULE_REVISION = 8
+MODULE_REVISION = 9
 
 ROLE_UNIT = "unit"            # 分隊承辦人
 ROLE_BATTALION = "battalion"  # 大隊
@@ -142,6 +142,8 @@ STAGE_PREREQ = {
 
 BOOL_FIELDS = {"received", "no_defect"}   # 試算表裡存 TRUE / FALSE（勾選方塊）
 
+DELETED_SHEET_NAME = "已刪除案件"
+DELETED_HEADERS = ["刪除時間", "刪除者", "刪除原因", "案件編號"]
 ADMIN_LOGINS = {"民力訓練科"}   # 重設密碼、代為初審、修改已鎖定階段；案件清單仍不包含其他科室已收的案
 # 承辦科室（寫進「承辦科室」欄的全名），需與 case_accounts.SECTIONS 的值一致
 SECTION_DEPTS = ("民力運用及訓練科", "緊急救護科", "資通作業科", "災害搶救科", "預防調查科", "綜合企劃科")
@@ -750,6 +752,44 @@ class CaseRegistry:
                 return c
         return None
 
+    # ---- 刪除（管理者限定）：整列先備份到「已刪除案件」工作表，再清空主表該列
+    def deleted_records(self):
+        rows = self.store.read_tab(DELETED_SHEET_NAME)
+        return [dict(zip(rows[0], r)) for r in rows[1:]] if rows else []
+
+    def deleted_case_nos(self):
+        return {_clean(r.get("案件編號")) for r in self.deleted_records() if _clean(r.get("案件編號"))}
+
+    def delete_cases(self, account, case_nos, reason):
+        """管理者刪除案件（例如測試案件）。回傳實際刪除的案號。
+        整列原始資料備份到「已刪除案件」工作表（可人工還原）；案號不會再被新案件使用。"""
+        if account is None or not getattr(account, "is_admin", False):
+            raise RegistryError("只有管理者（民力運用及訓練科）可以刪除案件")
+        reason = _clean(reason)
+        if not reason:
+            raise RegistryError("請填寫刪除原因")
+        wanted = [_clean(n) for n in case_nos if _clean(n)]
+        if not wanted:
+            raise RegistryError("請選擇要刪除的案件")
+        by_no = {c.case_no: c for c in self.cases()}
+        missing = [n for n in wanted if n not in by_no]
+        if missing:
+            raise RegistryError("找不到案件：" + "、".join(missing))
+        heads = standard_header_row()
+        rows = self.store.read_all()
+        done = []
+        for no in wanted:
+            case = by_no[no]
+            raw = list(rows[case.row_no - 1]) if case.row_no - 1 < len(rows) else []
+            raw += [""] * (N_COLS - len(raw))
+            self.store.append_tab_rows(DELETED_SHEET_NAME, DELETED_HEADERS + [h or f"欄{i + 1}" for i, h in enumerate(heads)],
+                                       [[now_text(), account.login, reason, no] + raw[:N_COLS]])
+            skip = _bool_cols()
+            self.store.write_cells(case.row_no, {i: ("FALSE" if i in skip else "") for i in range(N_COLS)})
+            self._log(account, no, "delete", {"plan_name": case["plan_name"], "note": f"刪除案件：{reason}"}, "管理者刪除")
+            done.append(no)
+        return done
+
     # ---- 編號
     def next_case_no(self, battalion, year=None, cases=None):
         code = BATTALION_CODES.get(battalion)
@@ -757,8 +797,13 @@ class CaseRegistry:
             raise RegistryError(f"不認得的大隊：{battalion}")
         yy = f"{year or roc_year(self._today):03d}"
         seq = 0
-        for c in (cases if cases is not None else self.cases()):
-            m = CASE_NO_RE.match(c.case_no)
+        used = [c.case_no for c in (cases if cases is not None else self.cases())]
+        try:
+            used += list(self.deleted_case_nos())     # 已刪除的案號不再使用，避免紙本上的舊案號對到別的案件
+        except Exception:
+            pass
+        for no in used:
+            m = CASE_NO_RE.match(no)
             if m and m.group(1) == yy and m.group(2) == code:
                 seq = max(seq, int(m.group(3)))
         return f"{yy}-{code}-{seq + 1:04d}"

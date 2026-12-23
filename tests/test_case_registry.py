@@ -638,3 +638,36 @@ class LeadUnitFlowTests(unittest.TestCase):
             self.reg.submit(self.unit, sample(section_dept="總務科"))
         no = self.reg.submit(self.unit, sample(plan_name="不指定"))
         self.assertEqual(self.reg.get(no)["section_dept"], "")
+
+
+class DeleteCaseTests(unittest.TestCase):
+    def setUp(self):
+        self.reg = cr.CaseRegistry(cr.MemoryStore(), today=date(2026, 10, 27))
+        self.unit = acct(cr.ROLE_UNIT)
+        self.admin = acct(cr.ROLE_SECTION, "民力訓練科", battalion="", unit="民力運用及訓練科")
+        self.ems = acct(cr.ROLE_SECTION, "救護", battalion="", unit="緊急救護科")
+
+    def test_admin_deletes_with_backup_and_number_not_reused(self):
+        a = self.reg.submit(self.unit, sample(plan_name="【測試案件-請勿處理】一"))
+        b = self.reg.submit(self.unit, sample(plan_name="【測試案件-請勿處理】二"))
+        self.assertEqual(self.reg.delete_cases(self.admin, [b], "說明會測試"), [b])
+        self.assertIsNone(self.reg.get(b))
+        self.assertIsNotNone(self.reg.get(a))
+        rec = self.reg.deleted_records()
+        self.assertEqual(rec[0]["案件編號"], b)
+        self.assertEqual(rec[0]["刪除原因"], "說明會測試")
+        self.assertEqual(rec[0]["計畫名稱"], "【測試案件-請勿處理】二")
+        c = self.reg.submit(self.unit, sample(plan_name="新的"))
+        self.assertNotEqual(c, b)
+        self.assertGreater(c, b)
+        self.assertTrue(any(r["案件編號"] == b and "刪除" in r.get("異動內容", "") for r in self.reg.store.read_log()))
+
+    def test_only_admin_and_reason_required(self):
+        a = self.reg.submit(self.unit, sample())
+        with self.assertRaises(cr.RegistryError):
+            self.reg.delete_cases(self.ems, [a], "x")
+        with self.assertRaises(cr.RegistryError):
+            self.reg.delete_cases(self.admin, [a], " ")
+        with self.assertRaises(cr.RegistryError):
+            self.reg.delete_cases(self.admin, ["115-成-9999"], "x")
+        self.assertIsNotNone(self.reg.get(a))
