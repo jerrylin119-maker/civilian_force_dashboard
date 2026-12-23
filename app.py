@@ -43,7 +43,7 @@ if not all(hasattr(db, _n) for _n in ("ensure_compliance_data_initialized", "get
 
 # 案件登錄相關模組也一樣：重新部署後可能還是舊版（例如階段名稱、選項沒更新）。
 # 版本號對不上就依相依順序重新載入，不必手動 Reboot app。
-_CASE_MODULES_REVISION = 14
+_CASE_MODULES_REVISION = 15
 if getattr(case_registry, "MODULE_REVISION", 0) != _CASE_MODULES_REVISION:
     import case_accounts as _ca
     import suggestions as _sg
@@ -51,6 +51,8 @@ if getattr(case_registry, "MODULE_REVISION", 0) != _CASE_MODULES_REVISION:
     _ca = importlib.reload(_ca)
     _sg = importlib.reload(_sg)
     subsidy_sso = importlib.reload(subsidy_sso)
+    import settlement as _sm
+    _sm = importlib.reload(_sm)
     case_pages = importlib.reload(case_pages)
 
 # 與上面同一個原因：重新部署後 sys.modules 裡的 plan_generator 可能還是舊版，

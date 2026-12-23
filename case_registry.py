@@ -26,7 +26,7 @@ LOG_SHEET_NAME = "異動紀錄"
 LOG_HEADERS = ["時間", "案件編號", "帳號", "角色", "階段", "異動內容", "來源"]
 # 項目明細、附件、聯絡人備註不放進案件主表（欄位要跟表單回應一致）。另開這張小表。
 DETAIL_SHEET_NAME = "案件內容"
-DETAIL_HEADERS = ["案件編號", "聯絡人", "項目明細", "附件", "備註", "更新時間", "人數", "初審勾選"]
+DETAIL_HEADERS = ["案件編號", "聯絡人", "項目明細", "附件", "備註", "更新時間", "人數", "初審勾選", "計畫內容"]
 
 # 大隊②初審必勾。手動登錄再加產生器才會擋的項目。
 REVIEW_CHECKS = (
@@ -50,7 +50,7 @@ MANUAL_EXTRA_CHECKS = (
 # 改了案件登錄相關程式（本檔、case_accounts、case_pages、subsidy_sso、suggestions）就把這個數字加 1，
 # 並同步改 app.py 的 _CASE_MODULES_REVISION：Streamlit 重新部署後只重跑 app.py，
 # 已載入記憶體的這些模組可能還是舊版，數字對不上時 app.py 會強制重新載入。
-MODULE_REVISION = 14
+MODULE_REVISION = 15
 
 ROLE_UNIT = "unit"            # 分隊承辦人
 ROLE_BATTALION = "battalion"  # 大隊
@@ -1096,6 +1096,7 @@ class CaseRegistry:
             now_text(),
             _clean(detail.get("headcount")),
             _clean(detail.get("review_checks")),
+            detail.get("snapshot") or "",         # 定稿時的完整計畫內容（JSON），核銷時重新產出計畫書與概算表
         ]
         try:
             rows = self.store.read_tab(DETAIL_SHEET_NAME)
@@ -1127,6 +1128,7 @@ class CaseRegistry:
                 "note": _clean(pad[4]),
                 "headcount": _clean(pad[6]) if len(pad) > 6 else "",
                 "review_checks": [x for x in _clean(pad[7]).splitlines() if x.strip()] if len(pad) > 7 else [],
+                "snapshot": pad[8] if len(pad) > 8 else "",
             }
         return None
 
@@ -1475,4 +1477,13 @@ def plan_detail(ctx, officer=""):
         "attachments": list(submission_attachments(ctx)),
         "note": _clean(getattr(ctx, "background", "")),
         "headcount": _clean(getattr(ctx, "headcount", "")),
+        "snapshot": _snapshot(ctx),
     }
+
+
+def _snapshot(ctx):
+    try:
+        import settlement
+        return settlement.snapshot_from_ctx(ctx)
+    except Exception:
+        return ""

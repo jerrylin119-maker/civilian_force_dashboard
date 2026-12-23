@@ -686,6 +686,8 @@ def _page_handle(reg, acct):
     _show_return_reason(reg, case)
     _show_team_status(reg, case)
     _render_submission_summary(reg, acct, case)
+    if case.status in SETTLE_PACKAGE_STATUSES or case.status.startswith("核銷"):
+        _settle_package(reg, acct, case)
     if acct.role == cr.ROLE_UNIT:
         if case.status in (cr.EXECUTING, "核銷退回分隊修正"):
             _settle_submit_form(reg, acct, case)
@@ -704,6 +706,117 @@ def _page_handle(reg, acct):
             _stage_form(reg, acct, case, stage, expanded=(stage == current))
         elif reg.can_edit(acct, stage, case, ignore_lock=True):
             _stage_readonly(case, stage)
+
+
+SETTLE_PACKAGE_STATUSES = (cr.EXECUTING, cr.SETTLE_WAITING, "核銷複審中", "已結案", cr.APPROVED)
+
+
+def _settle_package(reg, acct, case):
+    """核銷資料產生：核銷陳報單、計畫書、概算表（與申請時相同）、收支清單（縣府）、實際總收入支出明細表（公所）。"""
+    import hashlib
+    import settlement as sm
+    from datetime import date as _date
+    with st.expander("📦 核銷資料產生（核銷陳報單、計畫書、概算表、收支清單、實際總收入支出明細表）",
+                     expanded=case.status in (cr.EXECUTING, "核銷退回分隊修正")):
+        try:
+            detail = reg.submission_detail(case.case_no) or {}
+        except Exception:
+            detail = {}
+        ctx = sm.ctx_from_snapshot(detail.get("snapshot"))
+        if ctx is not None:
+            ctx.case_no = case.case_no
+            base = sm.settlement_from_ctx(ctx, case)
+        else:
+            base = sm.settlement_from_case(case, detail)
+            st.warning("這件案子登錄時還沒有保存完整計畫內容（較早登錄的案件），無法重新產出計畫書與概算表，"
+                       "請用申請時的檔案。核銷陳報單、收支清單、實際總收入支出明細表仍可產出，請核對下方預設的機關與金額。")
+        key = f"settle_{case.case_no}"
+        c1, c2, c3 = st.columns(3)
+        report_date = c1.date_input("陳報日期", value=_date.today(), key=f"{key}_date")
+        doc_no = c2.text_input("陳報單字號", value=pg_doc_no(), key=f"{key}_no")
+        phone = c3.text_input("聯絡電話（明細表用）", value=base.contact_phone, key=f"{key}_phone")
+
+        st.markdown("**① 核定公文**（依各補助機關核准函填寫；陳報單第一點會照這裡寫）")
+        ap = pd.DataFrame([{"補助機關": a["agency"], "核定日期": a["date"], "核定文號": a["doc_no"],
+                            "核定金額": a["amount"], "案號": a["ref"]} for a in base.approvals])
+        ap = st.data_editor(ap, key=f"{key}_ap", num_rows="dynamic", use_container_width=True, hide_index=True,
+                            column_config={
+                                "補助機關": st.column_config.TextColumn(help="全銜，例：臺東縣政府、臺東市公所"),
+                                "核定日期": st.column_config.TextColumn(help="例：115年07月15日"),
+                                "核定文號": st.column_config.TextColumn(help="例：府民捐字第1150156691號"),
+                                "核定金額": st.column_config.NumberColumn(min_value=0, step=100, format="%d"),
+                                "案號": st.column_config.TextColumn(help="縣府補助編號等，沒有可留空")})
+        approvals = [{"agency": str(r["補助機關"] or "").strip(), "date": str(r["核定日期"] or "").strip(),
+                      "doc_no": str(r["核定文號"] or "").strip(), "amount": sm._num(r["核定金額"]),
+                      "ref": str(r["案號"] or "").strip()}
+                     for r in ap.to_dict("records") if str(r.get("補助機關") or "").strip()]
+
+        st.markdown("**② 實際支出**（項目與預算金額照申請時的概算表；項目名稱可改成實際購買品名，填實際金額）")
+        it = pd.DataFrame([{"項目名稱": i["name"], "預算金額": i["budget"], "實際金額": i["actual"]} for i in base.items])
+        it = st.data_editor(it, key=f"{key}_items", use_container_width=True, hide_index=True,
+                            column_config={"預算金額": st.column_config.NumberColumn(disabled=True, format="%d"),
+                                           "實際金額": st.column_config.NumberColumn(min_value=0, step=1, format="%d")})
+        items = [{"name": str(r["項目名稱"] or ""), "budget": sm._num(r["預算金額"]), "actual": sm._num(r["實際金額"]),
+                  "alloc": {}} for r in it.to_dict("records")]
+        s = sm.Settlement(plan_name=base.plan_name, plan_type=base.plan_type, org_title=base.org_title,
+                          signoff=base.signoff, lead=base.lead, funders=base.funders, approvals=approvals,
+                          items=items, report_date=report_date, doc_no=doc_no, contact_phone=phone)
+        sm.allocate(s.items, [(a["agency"], a["amount"]) for a in approvals])
+
+        st.markdown("**③ 各機關分攤**（收支清單要列明每個項目由哪個機關支付；預設依機關順序填滿，可改）")
+        cols = s.agencies + [sm.SELF_FUND]
+        al = pd.DataFrame([{"項目名稱": i["name"], "實際金額": i["actual"], **{c: i["alloc"].get(c, 0) for c in cols}}
+                           for i in s.items])
+        sig = "|".join(f"{a['agency']}:{a['amount']}" for a in approvals) + "|" + "|".join(f"{i['name']}:{i['actual']}" for i in items)
+        al = st.data_editor(al, key=f"{key}_alloc_{hashlib.md5(sig.encode()).hexdigest()[:10]}", use_container_width=True, hide_index=True,
+                            column_config={"項目名稱": st.column_config.TextColumn(disabled=True),
+                                           "實際金額": st.column_config.NumberColumn(disabled=True, format="%d"),
+                                           **{c: st.column_config.NumberColumn(min_value=0, step=1, format="%d") for c in cols}})
+        for i, r in zip(s.items, al.to_dict("records")):
+            i["alloc"] = {c: sm._num(r.get(c)) for c in cols if sm._num(r.get(c))}
+
+        probs = sm.check(s)
+        for w in sm.warnings(s):
+            st.caption("⚠️ " + w)
+        if probs:
+            for p_ in probs:
+                st.error(p_)
+            st.info("修正上面的金額後才能下載。")
+            return
+        with st.container(border=True):
+            st.markdown(sm.markdown(s))
+        safe = s.plan_name
+        b1, b2, b3 = st.columns(3)
+        b1.download_button("📝 1. 核銷陳報單（Word）", data=sm.build_submission_docx(s, case.case_no),
+                           file_name=f"{safe}核銷陳報單.docx", use_container_width=True,
+                           mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document")
+        if ctx is not None:
+            b2.download_button("📄 2. 計畫書（Word，與申請時相同）", data=_pg().build_docx(ctx), file_name=f"{safe}計畫書.docx",
+                               use_container_width=True,
+                               mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document")
+            b3.download_button("📊 4. 經費概算表（Excel，與申請時相同）", data=_pg().build_xlsx(ctx),
+                               file_name=f"{safe}經費概算表.xlsx", use_container_width=True,
+                               mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+        b4, b5 = st.columns(2)
+        if sm.has_township(s):
+            b4.download_button("🧾 5. 實際總收入支出明細表（公所，Word）", data=sm.build_township_statement_docx(s),
+                               file_name=f"{safe}實際總收入支出明細表.docx", use_container_width=True,
+                               mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document")
+        if sm.has_county(s):
+            b5.download_button("📒 6. 收支清單（縣府，Excel）", data=sm.build_county_ledger_xlsx(s),
+                               file_name=f"{safe}收支清單.xlsx", use_container_width=True,
+                               mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+        st.caption("3. 核准公文、7. 成果照片由申請單位自行檢附；憑證黏貼單、收據及存摺影本也請一併附上。"
+                   "各公所的實際總收入支出明細表格式大同小異，若公所另有指定格式，請把數字照抄到公所格式。")
+
+
+def _pg():
+    import plan_generator
+    return plan_generator
+
+
+def pg_doc_no():
+    return _pg().SUBMISSION_DOC_NO
 
 
 def _settle_submit_form(reg, acct, case):

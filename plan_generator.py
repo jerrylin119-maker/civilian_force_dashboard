@@ -2716,9 +2716,11 @@ def _cell_lines(cell, lines, size=14, bold=False, align=None, hanging_cm=0.0, ex
             pf.line_spacing = Pt(exact_pt)
 
 
-def build_submission_docx(ctx):
+def build_submission_docx(ctx, heading=None, subject=None, sections=None, meet_units=None, print_date=None,
+                          doc_no=None, signoff=None):
     """申請陳報單 Word，比照 115 年大豐分隊陳報單：A4、一張 7 欄表格；
-    抬頭＋日期＋字號、主旨、陳報內容（一～五點，含敬會）、敬陳局長、承辦人／分隊長／大隊長簽核欄。"""
+    抬頭＋日期＋字號、主旨、陳報內容（一～五點，含敬會）、敬陳局長、承辦人／分隊長／大隊長簽核欄。
+    核銷陳報單用同一版面，傳入 heading、subject、sections、meet_units 等覆蓋內容。"""
     from docx import Document
     from docx.enum.text import WD_ALIGN_PARAGRAPH as A
     from docx.shared import Cm
@@ -2744,12 +2746,12 @@ def build_submission_docx(ctx):
 
     # 抬頭（跨兩列）＋日期、字號
     title = t.cell(0, 0).merge(t.cell(1, 4))
-    _cell_lines(title, [f"{org_title(ctx)}陳報單"], 18, True, A.CENTER, exact_pt=0)
+    _cell_lines(title, [heading or f"{org_title(ctx)}陳報單"], 18, True, A.CENTER, exact_pt=0)
     _cell_valign(title)
     date_cell = t.cell(0, 5).merge(t.cell(0, 6))
     no_cell = t.cell(1, 5).merge(t.cell(1, 6))
-    _cell_lines(date_cell, [submission_print_date()], 12, False, A.DISTRIBUTE, exact_pt=0)
-    _cell_lines(no_cell, [SUBMISSION_DOC_NO], 12, False, A.DISTRIBUTE, exact_pt=0)
+    _cell_lines(date_cell, [print_date or submission_print_date()], 12, False, A.DISTRIBUTE, exact_pt=0)
+    _cell_lines(no_cell, [doc_no or SUBMISSION_DOC_NO], 12, False, A.DISTRIBUTE, exact_pt=0)
     _cell_valign(date_cell)
     _cell_valign(no_cell)
 
@@ -2757,7 +2759,7 @@ def build_submission_docx(ctx):
     _cell_lines(t.cell(2, 0), ["主旨"], 14, False, A.CENTER, exact_pt=0)
     _cell_valign(t.cell(2, 0))
     subj = t.cell(2, 1).merge(t.cell(2, 6))
-    _cell_lines(subj, [submission_subject(ctx)], 14, False, A.JUSTIFY, exact_pt=22)
+    _cell_lines(subj, [subject or submission_subject(ctx)], 14, False, A.JUSTIFY, exact_pt=22)
     _cell_valign(subj)
     _row_height(t.rows[2], 1.54)
 
@@ -2766,11 +2768,11 @@ def build_submission_docx(ctx):
     _cell_valign(t.cell(3, 0))
     body = t.cell(3, 1).merge(t.cell(3, 6))
     lines = []
-    for no, text, subs in submission_sections(ctx):
+    for no, text, subs in (sections if sections is not None else submission_sections(ctx)):
         lines.append((no + text, 0.99))
         lines.extend((sub, 0) for sub in subs)
     lines.append(("", 0))
-    units = meet_text(ctx).split("、")
+    units = list(meet_units) if meet_units else meet_text(ctx).split("、")
     gap = "　　" if len(units) <= 3 else "　"
     lines.append(("敬會" + gap + gap.join(units), 0))
     _cell_lines(body, lines, 14, False, A.JUSTIFY, exact_pt=22)
@@ -2783,7 +2785,7 @@ def build_submission_docx(ctx):
     _row_height(t.rows[4], 2.22)
 
     # 簽核欄：承辦人（跨兩欄）、空白、分隊長、空白、大隊長、空白
-    labels = submission_signoff_labels(ctx)
+    labels = list(signoff) if signoff else submission_signoff_labels(ctx)
     first = t.cell(5, 0).merge(t.cell(5, 1))
     for cell, text in ((first, labels[0]), (t.cell(5, 3), labels[1]), (t.cell(5, 5), labels[2])):
         _cell_lines(cell, [text], 14, False, A.CENTER, exact_pt=0)
