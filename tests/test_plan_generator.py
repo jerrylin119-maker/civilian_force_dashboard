@@ -228,10 +228,10 @@ class WordingTests(unittest.TestCase):
 
     def test_year_in_activity_name_is_stripped(self):
         ctx = _ctx(name="一一五年度繩索救助訓練", year=115)
-        self.assertEqual(ctx.title2, "115年度繩索救助訓練活動計畫")
+        self.assertTrue(ctx.title2.endswith("115年度繩索救助訓練活動計畫"))
         self.assertNotIn("一一五年度", ctx.title2)
         ctx2 = _ctx(name="115年度一一五年度繩索救助訓練", year=115)
-        self.assertEqual(ctx2.title2, "115年度繩索救助訓練活動計畫")
+        self.assertTrue(ctx2.title2.endswith("115年度繩索救助訓練活動計畫"))
         warned = _levels(pg.check_plan(ctx, today=TODAY), "活動名稱含有年度")
         self.assertEqual(warned[0].level, pg.WARN)
         only_year = _ctx(name="一一五年度", year=115)
@@ -419,7 +419,8 @@ class ComplianceReportTests(unittest.TestCase):
         self.assertNotEqual(banner, pg.ALL_CLEAR_MESSAGE)
 
     def test_all_checks_pass_uses_exact_success_wording(self):
-        findings = pg.check_plan(pg.example_context(TODAY), today=TODAY)
+        spring = date(2026, 3, 2)   # 活動不在年底，核銷期限不受年度限制
+        findings = pg.check_plan(pg.example_context(spring), today=spring)
         self.assertTrue(findings)
         self.assertEqual(
             [f.title for f in findings if f.level != pg.OK],
@@ -469,7 +470,7 @@ class AppLoaderTests(unittest.TestCase):
                 source_label="議員建議補助款",
             )
             self.assertEqual(items[0]["subsidy"], 1000)
-            self.assertEqual(loaded.MODULE_REVISION, 16)
+            self.assertEqual(loaded.MODULE_REVISION, 18)
         finally:
             import importlib
             importlib.reload(live)
@@ -560,3 +561,15 @@ class KaiFontTests(unittest.TestCase):
                     self.assertNotIn("theme", f, part)
                     for attr in re.findall(r'w:(?:ascii|hAnsi|eastAsia|cs)="([^"]*)"', f):
                         self.assertEqual(attr, "標楷體", (part, f))
+
+
+class SettleDeadlineTests(unittest.TestCase):
+    def test_two_months_or_year_end(self):
+        self.assertEqual(pg.settle_deadline(date(2026, 3, 15)), (date(2026, 5, 15), False))
+        self.assertEqual(pg.settle_deadline(date(2026, 11, 20)), (date(2026, 12, 31), True))
+
+    def test_year_end_activity_warns(self):
+        ctx = pg.example_context(date(2026, 10, 1))
+        ctx.end = ctx.start = date(2026, 12, 5)
+        titles = [f.title for f in pg.check_plan(ctx, today=date(2026, 10, 1)) if f.level == pg.WARN]
+        self.assertIn("核銷期限受年度限制，比 2 個月短", titles)

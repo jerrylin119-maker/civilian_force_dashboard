@@ -30,7 +30,8 @@ DETAIL_HEADERS = ["案件編號", "聯絡人", "項目明細", "附件", "備註
 
 # 大隊②初審必勾。手動登錄再加產生器才會擋的項目。
 REVIEW_CHECKS = (
-    ("suggest_form", "議員或公所建議表的名稱、統編、用印"),
+    ("suggest_form", "議員或公所建議表：全銜「臺東縣消防局」、統編 93501824、案件名稱與計畫名稱完全一致、關防欄空白"),
+    ("suggest_amount", "每位議員一張建議表，各張建議補助金額加總等於計畫的補助款"),
     ("split_sources", "同一計畫不論有幾個補助來源，都只登錄一案（沒有拆成兩案重複申請）"),
     ("lead_time", "送件是否還趕得上「活動前 1 個月」"),
     ("roster", "參加人員名冊有沒有附上，人數和系統一不一致"),
@@ -49,7 +50,7 @@ MANUAL_EXTRA_CHECKS = (
 # 改了案件登錄相關程式（本檔、case_accounts、case_pages、subsidy_sso、suggestions）就把這個數字加 1，
 # 並同步改 app.py 的 _CASE_MODULES_REVISION：Streamlit 重新部署後只重跑 app.py，
 # 已載入記憶體的這些模組可能還是舊版，數字對不上時 app.py 會強制重新載入。
-MODULE_REVISION = 6
+MODULE_REVISION = 7
 
 ROLE_UNIT = "unit"            # 分隊承辦人
 ROLE_BATTALION = "battalion"  # 大隊
@@ -1258,7 +1259,7 @@ def draft_from_plan(ctx, officer=""):
         "unit": ctx.unit.strip(),
         "officer": officer,
         "purpose": "設備費" if ctx.plan_type == "equipment" else "活動費",
-        "plan_name": f"臺東縣消防局辦理{ctx.unit.strip()}{ctx.title2}",
+        "plan_name": ctx.title2,   # 與補捐單申請補助案件名稱一致
         "date_start": ctx.start if ctx.plan_type != "equipment" else "",
         "date_end": ctx.end if ctx.plan_type != "equipment" else "",
         "total": int(round(ctx.total)),

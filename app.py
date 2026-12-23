@@ -43,7 +43,7 @@ if not all(hasattr(db, _n) for _n in ("ensure_compliance_data_initialized", "get
 
 # 案件登錄相關模組也一樣：重新部署後可能還是舊版（例如階段名稱、選項沒更新）。
 # 版本號對不上就依相依順序重新載入，不必手動 Reboot app。
-_CASE_MODULES_REVISION = 6
+_CASE_MODULES_REVISION = 7
 if getattr(case_registry, "MODULE_REVISION", 0) != _CASE_MODULES_REVISION:
     import case_accounts as _ca
     import suggestions as _sg
@@ -55,7 +55,7 @@ if getattr(case_registry, "MODULE_REVISION", 0) != _CASE_MODULES_REVISION:
 
 # 與上面同一個原因：重新部署後 sys.modules 裡的 plan_generator 可能還是舊版，
 # normalize_items 沒有 subsidy 參數，計畫書產生器一載入就 TypeError。
-_PLAN_GENERATOR_REVISION = 16
+_PLAN_GENERATOR_REVISION = 18
 
 
 def load_plan_generator():
@@ -1729,17 +1729,29 @@ def _render_plan_generator_inner():
                              key=f"plan_meet_{ver}",
                              placeholder="例：災害搶救科、民力運用及訓練科、人事室、會計室")
 
+    with st.container(border=True):
+        st.markdown("**補捐單（議員建議表）資料**")
+        st.caption("補捐單「申請單位聯絡人、電話、通訊地址」填承辦人及分隊資料，會帶入補捐單範例。"
+                   "申請單位全銜（臺東縣消防局）、統編（93501824）、案件名稱由系統自動帶入；議員建議補助經費由議員填寫，關防欄留白。")
+        cc1, cc2 = st.columns(2)
+        contact_name = cc1.text_input("申請單位聯絡人姓名（承辦人）", key=f"plan_cname_{ver}")
+        contact_phone = cc2.text_input("申請單位聯絡電話（分隊電話）", key=f"plan_cphone_{ver}", placeholder="例：089-811004")
+        contact_address = st.text_input("申請單位通訊地址（分隊地址，含郵遞區號）", key=f"plan_caddr_{ver}",
+                                        placeholder="例：956臺東縣關山鎮新福里隆盛路99號")
+
     def _rows(df, mapping):
         out = []
         for r in df.to_dict("records"):
             out.append({k: r.get(v) for k, v in mapping.items()})
         return out
 
-    equip_quote = equip_form = False
+    equip_quote = equip_form = equip_disclosure = equip_photos = False
     if is_equip:
         st.markdown("**設備類定稿前必備**")
         equip_quote = st.checkbox("已備妥廠商估價單", key=f"plan_eq_quote_{ver}")
         equip_form = st.checkbox("已備妥縣政府設備類申請審核表", key=f"plan_eq_form_{ver}")
+        equip_disclosure = st.checkbox("已備妥公職人員利益衝突迴避法之身分關係揭露表", key=f"plan_eq_disc_{ver}")
+        equip_photos = st.checkbox("已備妥 A4 彩色列印辦公處所照片（內、外、門牌各 1 張）", key=f"plan_eq_photo_{ver}")
     procurement = ""
     rough_total = 0
     try:
@@ -1766,9 +1778,12 @@ def _render_plan_generator_inner():
         awards=[{"role": r.get("職務"), "count": r.get("人數"), "kind": r.get("種類"), "times": r.get("次數")}
                 for r in awards_df.to_dict("records")],
         meet=meet, award_basis=award_basis,
+        contact_name=contact_name, contact_phone=contact_phone, contact_address=contact_address,
         procurement_basis=procurement,
         equipment_quote=bool(equip_quote),
         equipment_review_form=bool(equip_form),
+        equipment_disclosure=bool(equip_disclosure),
+        equipment_photos=bool(equip_photos),
         case_no=(st.session_state.get(f"plan_regd_{ver}") or {}).get("case_no", ""),
         org_battalion=acct.battalion if acct is not None else "",
         org_unit=acct.unit if (acct is not None and acct.role == "unit") else "")
@@ -1955,7 +1970,11 @@ def _render_plan_generator_inner():
                    "列印日期已帶入今天，字號請分隊自行填寫。"
                    + pg.issuing_note(ctx)
                    + ("設備類須另附廠商估價單與縣政府設備類審核表；核銷時另附財產增加單。" if is_equip else ""))
-    base = f"{ctx.year}年{ctx.unit.strip()}{ctx.name_for_title}"
+    with st.expander("展開補捐單（議員建議表）填寫範例", expanded=False):
+        st.markdown(pg.suggestion_form_markdown(ctx))
+        st.caption("計畫書、概算表、陳報單「」內的計畫名稱，與補捐單「申請補助案件名稱」完全一致。"
+                   "範例只供對照，送件請用議員提供的建議表正本填寫。")
+    base = ctx.title2
     d1_, d2_, d3_ = st.columns(3)
     d1_.download_button("📄 下載計畫書（Word）", data=pg.build_docx(ctx), file_name=f"{base}計畫書草稿.docx",
                         mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
@@ -1966,6 +1985,12 @@ def _render_plan_generator_inner():
     d3_.download_button("📝 下載陳報單（Word）", data=pg.build_submission_docx(ctx), file_name=f"{base}陳報單草稿.docx",
                         mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
                         use_container_width=True)
+    form_doc = pg.build_suggestion_form_docx(ctx)
+    if form_doc:
+        st.download_button(f"🧾 下載補捐單範例（Word，{len(pg.suggestion_form_sources(ctx))} 張，每位議員一張）", data=form_doc,
+                           file_name=f"{base}補捐單範例.docx",
+                           mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                           use_container_width=True)
     st.caption("草稿依固定範本產生，送審前請承辦人逐項確認內容、數字與核章；檢查結果僅供提醒，最終以縣府及局內審查為準。")
 
 

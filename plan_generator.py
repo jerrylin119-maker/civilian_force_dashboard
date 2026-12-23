@@ -26,7 +26,7 @@ from subsidy_check import (
 
 # app.py 用這個數字判斷記憶體裡的模組是不是舊版。Streamlit Cloud 重新部署時
 # 常常只重跑 app.py，sys.modules 仍留著上一版 plan_generator。
-MODULE_REVISION = 16
+MODULE_REVISION = 18
 
 PLAN_TYPES = {
     "training": {
@@ -154,6 +154,42 @@ def earliest_activity_date(today):
 def submission_deadline(activity_start):
     """活動類案件送到局本部的期限：活動開始日減 1 個日曆月，再減 7 天。"""
     return add_months(activity_start, -1) - timedelta(days=7)
+
+
+_AGENCY_PREFIX = re.compile(r"^(?:[臺台]東縣)?(?:政府)?消防局")
+_BATTALION_PREFIX = re.compile(r"^(?:[臺台]東|成功|關山|大武)(?:消防)?大隊")
+
+
+def strip_org_words(name, units=()):
+    """去掉活動名稱前面多寫的「臺東縣消防局」「○○大隊」「○○分隊」「辦理」「所屬義消分隊」和結尾的「計畫」。
+    這些字不能出現在補捐單的申請補助案件名稱裡；單位別由系統統一加在最前面。"""
+    text = str(name or "").strip().strip("「」『』\"' ")
+    for _ in range(6):
+        before = text
+        text = _AGENCY_PREFIX.sub("", text)
+        text = _BATTALION_PREFIX.sub("", text)
+        for u in units:
+            if u and text.startswith(u):
+                text = text[len(u):]
+        for w in ("所屬義消分隊", "所屬", "辦理"):
+            text = text.removeprefix(w)
+        text = text.strip(" 、，,「」『』")
+        if text == before:
+            break
+    text = text.removesuffix("計畫案").removesuffix("計畫").strip("「」『』 ")
+    return text
+
+
+def settle_deadline(end):
+    """核銷送達縣府期限：活動結束後 2 個月內，且不逾年度（12 月 31 日）。回傳 (期限, 是否被年度卡住)。"""
+    two = add_months(end, 2)
+    year_end = date(end.year, 12, 31)
+    return (year_end, True) if two > year_end else (two, False)
+
+
+def case_name(ctx):
+    """補捐單申請補助案件名稱＝計畫名稱：單位別＋年度＋活動或採購類別＋計畫。"""
+    return f"{_yixiao_unit(ctx)}{ctx.year}年度{ctx.activity}計畫"
 
 
 def strip_activity_year(name):
@@ -434,6 +470,11 @@ class PlanContext:
     procurement_basis: str = ""
     equipment_quote: bool = False
     equipment_review_form: bool = False
+    equipment_disclosure: bool = False   # 公職人員利益衝突迴避法之身分關係揭露表（設備類建議表第 3 點）
+    equipment_photos: bool = False       # A4 彩色列印辦公處所照片（內、外、門牌各 1 張）
+    contact_name: str = ""     # 補捐單（議員建議表）：申請單位聯絡人＝承辦人
+    contact_phone: str = ""    # 補捐單：申請單位聯絡電話（分隊）
+    contact_address: str = ""  # 補捐單：申請單位通訊地址（分隊，含郵遞區號）
     lead_unit: str = ""      # 主辦單位：科室（存案件系統用的名稱，例如綜合企劃科）或大隊；空白＝依系統建議
 
     # ---- 衍生值
@@ -447,7 +488,17 @@ class PlanContext:
 
     @property
     def name_for_title(self):
-        return strip_activity_year(self.name).strip()
+        return strip_org_words(strip_activity_year(self.name), self.unit_aliases).strip()
+
+    @property
+    def unit_aliases(self):
+        """活動名稱前面可能多寫的單位名稱（分隊、義消分隊、消防分隊、大隊）。"""
+        names = {_tw(self.unit), _tw(self.org_unit), _yixiao_unit(self), _tw(self.org_battalion)}
+        for n in list(names):
+            if n.endswith("分隊"):
+                base = n.removesuffix("分隊").replace("義消", "").replace("消防", "")
+                names |= {base + "分隊", base + "義消分隊", base + "消防分隊"}
+        return sorted((n for n in names if n and "○" not in n), key=len, reverse=True)
 
     @property
     def activity(self):
@@ -460,13 +511,14 @@ class PlanContext:
 
     @property
     def title1(self):
-        return f"臺東縣消防局辦理{self.unit.strip()}"
+        return "臺東縣消防局辦理"
 
     @property
     def title2(self):
-        if not self.activity:
-            return f"{self.year}年度計畫"
-        return f"{self.year}年度{self.activity}計畫"
+        """計畫名稱＝補捐單（議員建議表）「申請補助案件名稱」，兩邊要一字不差：
+        只寫單位別、年度、活動或採購類別，例：大豐義消分隊115年度購置山域裝備計畫。
+        不寫「臺東縣消防局」「○○大隊」「辦理」。計畫書、概算表、陳報單「」內都用這個名稱。"""
+        return case_name(self)
 
     @property
     def total(self):
@@ -586,6 +638,10 @@ RULE_INTERNAL = "注意要點「內聘教官、助教鐘點費」"
 RULE_PROCUREMENT = "注意要點「陳報單：採購法規範（總經費逾 15 萬元）」；錯誤樣態「總經費逾 15 萬元，未敘明採購法依據或未加會政風室」"
 RULE_EQUIPMENT = "錯誤樣態「設備類案件缺廠商估價單或縣府審核表」（活動類補助款不得用於資本門）"
 RULE_PERSONAL_GEAR = "常見問答「活動費用用於採購服裝」；設備工程類捐助款不得支應採購個人服裝及裝備"
+RULE_CASE_NAME = "錯誤樣態「建議表填寫錯誤（名稱、統編、用印）」：申請補助案件名稱須與計畫名稱完全一致"
+RULE_EQUIPMENT_DOCS = "議員建議補助工程或設備類（資本門）案件建議表申辦注意事項"
+RULE_SETTLE_DEADLINE = "議員建議補助活動類案件建議表申辦注意事項第 2 點：核銷逾活動結束後二個月以上或逾年度送達者不予受理"
+EQUIP_ABORIGINAL_MIN, EQUIP_ABORIGINAL_MAX = 150000, 1000000
 RULE_LEAD = "注意要點「申請流程與發文單位」：只有公所補捐由大隊主辦；含縣府補助由本局權責科室主辦"
 RULE_EQUIPMENT_KIND = "注意要點「計畫書命名（設備類）」；設備類為購置設備（資本門）"
 PERSONAL_GEAR_WORDS = ("服裝", "制服", "個人裝備", "外套", "T恤", "鞋")
@@ -734,8 +790,9 @@ def check_plan(ctx, today=None):
 
     # 2b. 活動名稱若已含年度，標題會自動拿掉，避免「115年度一一五年度…」
     raw_name = ctx.name.strip()
-    if raw_name and ctx.name_for_title != raw_name:
-        if not ctx.name_for_title:
+    no_year = strip_activity_year(raw_name).strip()
+    if raw_name and no_year != raw_name:
+        if not no_year:
             f.append(_issue(
                 ERROR, "活動名稱只寫了年度",
                 "請改填活動名稱本身，不必再寫「115年度」或「一一五年度」，標題會自動加上年度。",
@@ -753,6 +810,18 @@ def check_plan(ctx, today=None):
                 comparison=f"原名稱「{raw_name}」含年度，標題改用「{ctx.title2}」",
                 suggestion="可維持現況（系統已省略年度）；若要自行修正，請把活動名稱裡的年度拿掉。",
             ))
+
+    # 2c. 活動名稱不可含機關、大隊、分隊、「辦理」：補捐單申請補助案件名稱只寫單位別、年度、類別
+    bare = no_year.strip("「」『』 ").removesuffix("計畫案").removesuffix("計畫").strip("「」『』 ")
+    if raw_name and ctx.name_for_title and ctx.name_for_title != bare:
+        f.append(_issue(
+            WARN, "活動名稱含有機關或單位名稱，已自動省略",
+            f"計畫名稱與補捐單「申請補助案件名稱」要完全一致，只寫單位別、年度、活動或採購類別。系統已改用「{ctx.title2}」。",
+            rule=RULE_CASE_NAME,
+            where="活動名稱",
+            comparison=f"原名稱「{raw_name}」；計畫名稱改用「{ctx.title2}」",
+            suggestion="活動名稱只填活動或採購內容本身，例如「購置山域裝備」，不要寫臺東縣消防局、○○大隊、○○分隊或「辦理」。",
+        ))
 
     # 3. 日期（須預留 1 個月 + 7 天給大隊初審，再送局本部）。設備類沒有活動日期，不檢查。
     if not ctx.info.get("dated", True):
@@ -1024,6 +1093,27 @@ def check_plan(ctx, today=None):
                 comparison="估價單或縣府審核表尚未確認",
                 suggestion="備妥兩份文件並在畫面上勾選後才能定稿。",
             ))
+        docs_miss = [n for n, ok in (("公職人員利益衝突迴避法之身分關係揭露表", ctx.equipment_disclosure),
+                                     ("辦公處所照片（內、外、門牌各 1 張）", ctx.equipment_photos)) if not ok]
+        if docs_miss:
+            f.append(_issue(
+                ERROR, "設備類定稿前要確認揭露表與辦公處所照片",
+                "議員建議補助設備類案件建議表第 3 點：設備類案件要檢附身分關係揭露表，以及 A4 紙張彩色列印辦公處所（內、外、門牌）照片各 1 張。",
+                rule=RULE_EQUIPMENT_DOCS,
+                where="應檢附文件",
+                comparison="尚未確認：" + "、".join(docs_miss),
+                suggestion="備妥後在畫面上勾選才能定稿。",
+            ))
+        if EQUIP_ABORIGINAL_MIN <= ctx.total <= EQUIP_ABORIGINAL_MAX:
+            f.append(_issue(
+                WARN, "設備採購 15 萬元以上，注意原住民族工作權保障法",
+                "設備類建議表第 5 點：設備之採購以共同供應契約所列項目辦理；金額在新台幣 15 萬元以上 100 萬元以下者，"
+                "應注意原住民族工作權保障法相關規定。",
+                rule=RULE_EQUIPMENT_DOCS,
+                where="經費概算",
+                comparison=f"總經費 {money(ctx.total)} 元",
+                suggestion="採購時請確認共同供應契約與原住民族工作權保障法的規定，看過確認即可。",
+            ))
         not_equip = [i["name"] or "（未命名）" for i in ctx.items if i["kind"] in MEAL_KINDS]
         if not_equip:
             f.append(_issue(
@@ -1163,6 +1253,22 @@ def check_plan(ctx, today=None):
 
     # 11. 人數與餐點、耗材數量
     f += _quantity_findings(ctx)
+
+    # 13. 活動類、訓練類核銷期限：活動結束後 2 個月內，且不能跨過年度
+    if ctx.plan_type != "equipment" and ctx.end is not None and any(s_["kind"] != "rep" for s_ in ctx.sources):
+        deadline, by_year = settle_deadline(ctx.end)
+        if by_year:
+            f.append(_issue(
+                WARN, "核銷期限受年度限制，比 2 個月短",
+                f"活動結束日 {roc_date(ctx.end)}，核銷資料最晚要在 {roc_date(deadline)} 前送達縣府（逾年度不予受理）。",
+                rule=RULE_SETTLE_DEADLINE,
+                where="活動日期",
+                comparison=f"活動結束 {roc_date(ctx.end)}；結束後 2 個月會跨過年底",
+                suggestion="活動結束後請立即備齊單據辦理核銷，或把活動日期提前。",
+            ))
+        else:
+            f.append(Finding(OK, f"核銷期限：{roc_date(deadline)} 前送達縣府",
+                             "活動結束後 2 個月內、且不逾年度送達縣府；逾期縣府不予受理。"))
 
     # 12. 主辦單位與補助來源一致（只有公所補捐由大隊主辦；含縣府補助由局本部權責科室主辦）
     for title, detail in lead_findings(ctx):
@@ -1616,7 +1722,7 @@ def sections(ctx):
 
 
 def budget_title(ctx):
-    return f"臺東縣消防局辦理{ctx.unit.strip()}「{ctx.year}年度{ctx.activity}」經費概算表"
+    return f"臺東縣消防局辦理「{ctx.title2}」經費概算表"
 
 
 def budget_note(ctx):
@@ -1669,7 +1775,7 @@ def org_title(ctx):
 
 
 def plan_full_name(ctx):
-    return f"{ctx.unit.strip()}{ctx.title2}"
+    return ctx.title2
 
 
 def _source_names(ctx):
@@ -1725,7 +1831,7 @@ def _yixiao_unit(ctx):
     unit = _tw(ctx.unit)
     if not unit:
         return "○○義消分隊"
-    if "義消" in unit:
+    if any(k in unit for k in ("義消", "防宣", "婦宣", "宣導")):
         return unit
     if unit.endswith("分隊"):
         return unit[:-2] + "義消分隊"
@@ -1759,10 +1865,7 @@ def submission_subject(ctx):
     """主旨（比照 115 年大豐分隊陳報單）。
     活動、訓練類：有關本局辦理○○分隊所屬義消分隊「115年度○○活動」計畫案，陳請核示。
     設備類：有關本局辦理「115年度○○消防分隊購置○○」案，陳請核示。"""
-    if ctx.plan_type == "equipment":
-        unit = _fire_org_name(ctx.org_unit, "分隊") if _tw(ctx.org_unit) else (ctx.unit.strip() or "○○分隊")
-        return f"有關本局辦理「{ctx.year}年度{unit}{ctx.activity}」案，陳請核示。"
-    return f"有關本局辦理{_filing_unit(ctx)}所屬義消分隊「{_plan_core(ctx)}」計畫案，陳請核示。"
+    return f"有關本局辦理「{ctx.title2}」案，陳請核示。"
 
 
 def _source_name(src):
@@ -1806,9 +1909,9 @@ def _fund_sentence(ctx):
     reps = [s for s in ctx.sources if s["kind"] == "rep"]
     head = f"本案總經費計新臺幣{wan_yuan(ctx.total)}"
     if councilors:
-        head += "，" + "，".join(_subsidy_pay_clause(s, unit, plan) for s in councilors)
+        head += "，" + "，".join(_subsidy_pay_clause(s, "", plan) for s in councilors)
     sentences = [head]
-    sentences.extend(_subsidy_pay_clause(s, unit, plan) for s in reps)
+    sentences.extend(_subsidy_pay_clause(s, "", plan) for s in reps)
     self_fund = max(ctx.self_fund, 0)
     if self_fund >= 0.5:
         sentences.append(f"其餘新臺幣{wan_yuan(self_fund)}由{unit}自籌")
@@ -2198,19 +2301,14 @@ def _qty_text(q):
 def submission_attachment_names(ctx):
     """三、檢陳的資料名稱（不含份數，最後統一寫「等資料各1份」）。"""
     kind = "工程或設備" if ctx.plan_type == "equipment" else "活動"
-    if ctx.plan_type == "equipment":
-        unit = _fire_org_name(ctx.org_unit, "分隊") if _tw(ctx.org_unit) else (ctx.unit.strip() or "○○分隊")
-        plan = f"{ctx.year}年度{unit}{ctx.activity}"
-    else:
-        plan = f"{_yixiao_unit(ctx)}{_plan_core(ctx)}"
-    names = [f"臺東縣消防局辦理「{plan}」計畫", "經費概算表"]
+    names = [f"臺東縣消防局辦理「{ctx.title2}」", "經費概算表"]
     towns = []
     for s in ctx.sources:
         if s["kind"] == "rep" and _township_name(s) not in towns:
             towns.append(_township_name(s))
     if ctx.plan_type == "equipment":
         names += [f"{t}計畫申請表(含計畫書及經費概算表)" for t in towns]
-        names += ["估價單", "設備類案件申請審核表"]
+        names += ["估價單", "設備類案件申請審核表", "公職人員利益衝突迴避法之身分關係揭露表", "辦公處所（內、外、門牌）照片"]
     else:
         if ctx.courses:
             names.append("課程表" if ctx.plan_type == "training" else "流程表")
@@ -2757,6 +2855,8 @@ def context_from_inputs(data, plan_type="training"):
         procurement_basis=data.get("procurement_basis", ""),
         equipment_quote=bool(data.get("equipment_quote", plan_type == "equipment" and data.get("key"))),
         equipment_review_form=bool(data.get("equipment_review_form", plan_type == "equipment" and data.get("key"))),
+        equipment_disclosure=bool(data.get("equipment_disclosure", plan_type == "equipment" and data.get("key"))),
+        equipment_photos=bool(data.get("equipment_photos", plan_type == "equipment" and data.get("key"))),
     )
 
 
@@ -2817,3 +2917,146 @@ def case_inputs(key, today=None):
 def case_context(key, today=None):
     data = case_inputs(key, today)
     return context_from_inputs(data, data["plan_type"])
+
+
+# ---- 補捐單（臺東縣議員建議補助案件建議表）範例 ----
+AGENCY_FULL_NAME = "臺東縣消防局"
+AGENCY_TAX_ID = "93501824"
+SEAL_NOTE = "本欄留白：陳報單批核完畢後，由承辦科室（承辦大隊）至發文處用印"
+
+
+def suggestion_form_title(ctx):
+    """活動類、訓練類用活動類建議表；設備類用工程或設備類（資本門）建議表。"""
+    if ctx.plan_type == "equipment":
+        return "臺東縣議員建議補助工程或設備類(資本門)案件建議表"
+    return "臺東縣議員建議補助活動類案件建議表"
+
+
+def suggestion_form_sources(ctx):
+    """一位議員一張補捐單（同一計畫有幾位議員就有幾張，案件名稱都一樣）。只有公所補捐時沒有這張表。"""
+    return [s_ for s_ in ctx.sources if s_["kind"] != "rep"]
+
+
+def suggestion_form_rows(ctx):
+    """補捐單各欄要填什麼：(欄位, 填寫內容, 說明)。"""
+    return [
+        ("申請單位名稱／全銜", AGENCY_FULL_NAME, "只能填「臺東縣消防局」，不可填大隊、分隊名稱。"),
+        ("申請單位扣繳統一編號", AGENCY_TAX_ID, "固定 93501824。"),
+        ("申請補助案件名稱", ctx.title2,
+         "必須與計畫名稱完全一致，只寫單位別、年度、活動或採購類別；不可寫「臺東縣消防局○○大隊○○分隊辦理」。"),
+        ("議員建議補助經費", "", "向議員索取建議表時，議員會填妥金額，不必填寫。"),
+        ("申請單位聯絡人姓名", ctx.contact_name.strip(), "填承辦人。"),
+        ("申請單位聯絡電話", ctx.contact_phone.strip(), "填分隊電話。"),
+        ("申請單位通訊地址", ctx.contact_address.strip(), "填分隊地址（含郵遞區號）。"),
+        ("申請單位關防及其負責人印章", "", "必須空白。陳報單批核完畢後，由承辦科室（承辦大隊）至發文處用印。"),
+    ]
+
+
+def suggestion_form_markdown(ctx):
+    srcs = suggestion_form_sources(ctx)
+    if not srcs:
+        return "本案只有公所補捐，沒有議員建議表（補捐單）。公所的申請表請依各公所格式填寫，案件名稱一樣要與計畫名稱一致。"
+    lines = [f"**{suggestion_form_title(ctx)}**（共 {len(srcs)} 張：" +
+             "、".join(_councilor_call(s_["names"]) for s_ in srcs) + "，每位議員一張）", "",
+             "| 欄位 | 填寫內容 | 說明 |", "| --- | --- | --- |"]
+    for k, v, why in suggestion_form_rows(ctx):
+        lines.append(f"| {k} | {v or '（空白）'} | {why} |")
+    return "\n".join(lines)
+
+
+def _red_run(para, text, size=11):
+    from docx.shared import RGBColor
+    run = para.add_run(text)
+    _set_font(run, size, False)
+    run.font.color.rgb = RGBColor(0xC0, 0x00, 0x00)
+    return run
+
+
+def build_suggestion_form_docx(ctx):
+    """補捐單範例 Word：每位議員一頁，欄位位置比照縣府建議表。分隊要填的欄位已帶入，
+    議員建議補助經費、議員簽章、申請單位關防留白，紅字是填寫說明（列印送件前請刪除或改用議員提供的正本）。"""
+    from docx import Document
+    from docx.enum.text import WD_ALIGN_PARAGRAPH as A
+    from docx.enum.text import WD_BREAK
+    from docx.shared import Cm
+    from docx.oxml.ns import qn
+
+    srcs = suggestion_form_sources(ctx)
+    if not srcs:
+        return None
+    doc = Document()
+    _kai_default(doc)
+    sec = doc.sections[0]
+    sec.page_width, sec.page_height = Cm(21.0), Cm(29.7)
+    sec.left_margin = sec.right_margin = Cm(2.0)
+    sec.top_margin = sec.bottom_margin = Cm(1.5)
+    rows = {k: v for k, v, _ in suggestion_form_rows(ctx)}
+    widths = [3.6, 5.6, 3.2, 4.6]
+
+    for n, src in enumerate(srcs):
+        if n:
+            doc.add_paragraph().add_run().add_break(WD_BREAK.PAGE)
+        head = doc.add_paragraph()
+        _red_run(head, f"【範例】第 {n + 1} 張／共 {len(srcs)} 張（{_councilor_call(src['names'])}）　請用議員提供的建議表正本填寫，本頁僅供對照。", 10)
+        _para(doc, suggestion_form_title(ctx), 18, True, A.CENTER, space_after=2)
+        note = doc.add_paragraph()
+        r = note.add_run("※以下申請單位之連絡人、通訊地址及電話等各欄位務必填寫清楚完整，以便聯繫。　　　　案號：")
+        _set_font(r, 10)
+
+        t = doc.add_table(rows=7, cols=4)
+        t.style = "Table Grid"
+        t.autofit = False
+        for g, w in zip(t._tbl.tblGrid.iter(qn("w:gridCol")), widths):
+            g.set(qn("w:w"), str(int(w * 567)))
+        for row in t.rows:
+            for c, w in zip(row.cells, widths):
+                c.width = Cm(w)
+
+        def label(cell, text):
+            _cell_lines(cell, [text], 12, False, A.DISTRIBUTE, exact_pt=0)
+            _cell_valign(cell)
+
+        def value(cell, text, size=14):
+            _cell_lines(cell, [text], size, False, A.LEFT, exact_pt=0)
+            _cell_valign(cell)
+
+        label(t.cell(0, 0), "申請單位名稱／全銜")
+        value(t.cell(0, 1), rows["申請單位名稱／全銜"])
+        label(t.cell(0, 2), "申請單位扣繳統一編號")
+        value(t.cell(0, 3), rows["申請單位扣繳統一編號"], 16)
+        label(t.cell(1, 0), "申請補助案件名稱")
+        value(t.cell(1, 1).merge(t.cell(1, 3)), rows["申請補助案件名稱"])
+        label(t.cell(2, 0), "議員建議補助經費")
+        money_cell = t.cell(2, 1).merge(t.cell(2, 3))
+        value(money_cell, "新　台　幣　　　　　　　　　　　　　　　　元")
+        _red_run(money_cell.add_paragraph(), "（議員填寫，分隊不必填）", 10)
+        label(t.cell(3, 0), "申請單位聯絡人姓名")
+        value(t.cell(3, 1), rows["申請單位聯絡人姓名"] or "")
+        label(t.cell(3, 2), "申請單位聯絡電話")
+        value(t.cell(3, 3), rows["申請單位聯絡電話"] or "")
+        label(t.cell(4, 0), "申請單位通訊地址")
+        value(t.cell(4, 1).merge(t.cell(4, 3)), rows["申請單位通訊地址"] or "")
+        notes = t.cell(5, 0).merge(t.cell(5, 3))
+        value(notes, "申辦注意事項（申請單位請務必詳閱）：以議員提供之建議表正本所印內容為準。", 11)
+        label(t.cell(6, 0), "申請單位關防及其負責人印章")
+        seal = t.cell(6, 1).merge(t.cell(6, 3))
+        _cell_lines(seal, [""], 12, False, A.CENTER, exact_pt=0)
+        _red_run(seal.add_paragraph(), SEAL_NOTE, 11)
+        _cell_valign(seal)
+        for i, h in ((0, 1.4), (1, 1.6), (2, 1.4), (3, 1.4), (4, 1.4), (5, 1.6), (6, 5.0)):
+            _row_height(t.rows[i], h)
+
+        foot = doc.add_paragraph()
+        r = foot.add_run(f"{_councilor_call(src['names'])}　簽章：＿＿＿＿＿＿　　{ctx.year}年度　　月　　日")
+        _set_font(r, 14)
+        foot.paragraph_format.space_before = __import__("docx").shared.Pt(8)
+
+        tip = doc.add_paragraph()
+        _red_run(tip, "填寫說明：", 11).bold = True
+        for k, _v, why in suggestion_form_rows(ctx):
+            p_ = doc.add_paragraph()
+            _red_run(p_, f"● {k}：{why}", 10)
+            p_.paragraph_format.space_after = __import__("docx").shared.Pt(0)
+    buf = io.BytesIO()
+    doc.save(buf)
+    return buf.getvalue()
