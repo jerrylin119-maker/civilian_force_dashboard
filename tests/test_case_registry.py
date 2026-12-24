@@ -827,3 +827,31 @@ class ExecutionFlowTests(unittest.TestCase):
     def test_cannot_send_before_approval(self):
         with self.assertRaises(cr.RegistryError):
             self.reg.submit_settlement(self.unit, self.no)
+
+
+class ReplyPermissionTests(unittest.TestCase):
+    """④ 補捐單位回覆進度：縣府、議會補助（科室主辦）時大隊不能填；只有公所補捐（大隊主辦）時才由大隊填。"""
+
+    def setUp(self):
+        self.reg = cr.CaseRegistry(cr.MemoryStore(), today=date(2026, 10, 27))
+        self.unit = acct(cr.ROLE_UNIT)
+        self.bn = acct(cr.ROLE_BATTALION, "bn", display="邱")
+        self.sec = acct(cr.ROLE_SECTION, "搶救", battalion="", unit="災害搶救科")
+
+    def _received(self, lead):
+        no = self.reg.submit(self.unit, sample(section_dept=lead))
+        self.reg.update_stage(self.bn, no, "first_review", _passed_review())
+        owner = self.bn if lead.endswith("大隊") else self.sec
+        self.reg.update_stage(owner, no, "second_review", {"received": True, "apply_doc_no": "字1"})
+        return no
+
+    def test_battalion_cannot_edit_reply_for_section_led_case(self):
+        no = self._received("災害搶救科")
+        self.assertFalse(self.reg.can_edit(self.bn, "reply", self.reg.get(no)))
+        with self.assertRaises(cr.RegistryError):
+            self.reg.update_stage(self.bn, no, "reply", {"approve_status": cr.SENT_TO_COUNTY})
+        self.assertTrue(self.reg.can_edit(self.sec, "reply", self.reg.get(no)))
+
+    def test_battalion_edits_reply_when_it_leads(self):
+        no = self._received("成功大隊")
+        self.assertTrue(self.reg.can_edit(self.bn, "reply", self.reg.get(no)))

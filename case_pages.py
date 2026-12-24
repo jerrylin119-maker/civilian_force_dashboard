@@ -633,7 +633,7 @@ def _show_return_and_history(reg, acct, case):
             st.dataframe(pd.DataFrame(mine[::-1]), use_container_width=True, hide_index=True)
 
 
-def _stage_readonly(case, stage):
+def _stage_readonly(case, stage, view_only=False):
     lines = []
     for key, label, kind, _opts in STAGE_WIDGETS[stage]:
         if key not in cr.FIELDS:
@@ -648,6 +648,11 @@ def _stage_readonly(case, stage):
         else:
             shown = cur or "—"
         lines.append(f"- {label.split('（')[0]}：{shown}")
+    if view_only:
+        with st.expander(cr.STAGE_LABELS[stage] + "（僅檢視）", expanded=False):
+            st.markdown("\n".join(lines))
+            st.caption("這個階段由主辦單位辦理，大隊可以查看進度，不能修改。")
+        return
     with st.expander(cr.STAGE_LABELS[stage] + "（已鎖定）", expanded=False):
         st.markdown("\n".join(lines))
         st.caption("後面的階段已經開始，這裡不能再改。如需更正，請洽民力訓練科。")
@@ -706,6 +711,8 @@ def _page_handle(reg, acct):
             _stage_form(reg, acct, case, stage, expanded=(stage == current))
         elif reg.can_edit(acct, stage, case, ignore_lock=True):
             _stage_readonly(case, stage)
+        elif acct.role == cr.ROLE_BATTALION and reg.can_view(acct, case) and stage != "defect":
+            _stage_readonly(case, stage, view_only=True)    # 直屬上級：看得到科室的辦理進度，不能改
 
 
 SETTLE_PACKAGE_STATUSES = (cr.EXECUTING, cr.SETTLE_WAITING, "核銷複審中", "已結案", cr.APPROVED)

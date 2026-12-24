@@ -50,7 +50,7 @@ MANUAL_EXTRA_CHECKS = (
 # 改了案件登錄相關程式（本檔、case_accounts、case_pages、subsidy_sso、suggestions）就把這個數字加 1，
 # 並同步改 app.py 的 _CASE_MODULES_REVISION：Streamlit 重新部署後只重跑 app.py，
 # 已載入記憶體的這些模組可能還是舊版，數字對不上時 app.py 會強制重新載入。
-MODULE_REVISION = 15
+MODULE_REVISION = 16
 
 ROLE_UNIT = "unit"            # 分隊承辦人
 ROLE_BATTALION = "battalion"  # 大隊
@@ -118,7 +118,7 @@ STAGE_ROLES = {
     "submit": {ROLE_UNIT, ROLE_BATTALION},   # 分隊登錄；大隊也可登錄大隊本身的案件
     "first_review": {ROLE_BATTALION},
     "second_review": {ROLE_SECTION},
-    "reply": {ROLE_SECTION, ROLE_BATTALION},
+    "reply": {ROLE_SECTION},          # 補捐單位回覆進度：只有主辦科室；只有公所補捐由大隊主辦時，大隊才能填（見 can_edit）
     "settle_first": {ROLE_BATTALION, ROLE_SECTION},
     "settle_second": {ROLE_SECTION},
     "note": {ROLE_BATTALION, ROLE_SECTION},
