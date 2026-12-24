@@ -29,7 +29,7 @@ import case_registry
 import subsidy_sso
 import portal_ui
 from styles.portal_theme import apply_portal_theme, header_html
-from styles.splash import render_splash
+from styles.splash import with_splash
 import subsidy_content as sc
 from maintenance_auth import MAINTENANCE_DISABLED_MESSAGE, maintenance_passwords
 
@@ -111,10 +111,6 @@ st.set_page_config(
     layout="wide",
     initial_sidebar_state="expanded"
 )
-
-# 首頁開場動畫：每次瀏覽只播一次，其他檢視（?view=...）不播
-if not _PAGE_VIEW:
-    render_splash()
 
 # 初始化資料庫
 # 初始化資料庫
@@ -2226,12 +2222,12 @@ if st.query_params.get("view", "") == "portal":
     portal_ui.render_portal_page()
     st.stop()
 
-# 系統頂部橫幅
-st.markdown(header_html(
+# 系統頂部橫幅（每次瀏覽第一次進首頁時，先在橫幅上播約 5 秒的開場動畫）
+st.markdown(with_splash(header_html(
     "🚒 民力運用及訓練科 — 義消及訓練業務資訊站",
     "Taitung County Fire Bureau - Civilian & Volunteer Force Training Division | 專業義消承辦人導引 • 承辦人業務即選直達 • 我有話要說雙向回饋",
     "📅 資料庫狀態：<strong>已連線</strong><br>🏢 臺東縣消防局 民力運用及訓練科",
-), unsafe_allow_html=True)
+)), unsafe_allow_html=True)
 
 # 顯示任何跨頁通知提示
 show_flash_message()
