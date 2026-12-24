@@ -114,6 +114,8 @@ def _do_logout():
     user = st.session_state.get("portal_user") or {}
     google = user.get("method") == "google"
     st.session_state.pop("portal_user", None)
+    if user.get("subsidy_only"):
+        st.session_state.pop("case_user", None)
     if google or _google_profile(load_portal_secrets()):
         try:
             st.logout()
@@ -260,6 +262,9 @@ def _render_jump_preview(compact=False):
 
 def _render_logged_in(user, secrets, compact=False):
     st.session_state.pop("portal_jump_need_login", None)
+    if user.get("subsidy_only"):
+        _render_subsidy_only(user, compact)
+        return
     label = pa.ROLE_LABELS.get(user.get("role"), "單位")
     scope = {
         pa.ROLE_UNIT: "可以進入本單位的系統",
@@ -305,16 +310,70 @@ def unified_authenticate(account, password, secrets=None):
     return identity, ""
 
 
+def subsidy_account_login(account, password):
+    """業務科室與利稻、泰源、都蘭、搜救犬分隊的 ttfd 帳號：專長資料庫沒有這些帳號，
+    改用補捐助專區自己的密碼核對。回傳 (identity, 補捐助帳號, 錯誤訊息)；不是這類帳號回傳 (None, None, "")。"""
+    import subsidy_sso
+
+    login = subsidy_sso.section_login_for_id(account)
+    if not login:
+        return None, None, ""
+    if not str(password or ""):
+        return None, None, "請輸入帳號與密碼"
+    try:
+        import case_pages
+        book = case_pages.get_accounts(case_pages.get_registry(case_pages.get_config()))
+        acct, err = book.login(login, password)
+    except Exception:
+        return None, None, "目前無法讀取補捐助帳號資料，請稍後再試或與業務科聯繫。"
+    if not acct:
+        return None, None, err or "帳號或密碼錯誤"
+    identity = {"method": "subsidy", "subsidy_only": True, "acct": str(account).strip(),
+                "display": acct.unit or acct.login, "unit": acct.unit, "battalion": acct.battalion,
+                "role": pa.ROLE_UNIT}
+    return identity, acct, ""
+
+
+def _render_subsidy_only(user, compact=False):
+    """補捐助專用帳號登入後：只有補捐助專區（其他系統沒有這個帳號）。"""
+    who = user.get("display") or user.get("acct") or ""
+    with theme.card_container("pt-login-card-status" + ("-side" if compact else "")):
+        st.markdown(
+            f'<div class="pt-login-status">已登入：<strong>{escape(who)}</strong>（補捐助專區帳號）'
+            '<span class="pt-login-scope">這個帳號只用於補捐助專區；專長資料庫、業務自主評核、訓練管制系統'
+            '請用各單位在專長資料庫的帳號登入。</span></div>',
+            unsafe_allow_html=True,
+        )
+        _wide(st.button, "登出", key="portal_logout", on_click=_do_logout)
+    with _system_card("subsidy", "補捐助專區", compact, tag="已登入"):
+        st.markdown('<div class="pt-sys-note">會以這個帳號直接進入補捐助專區。</div>', unsafe_allow_html=True)
+        if _wide(st.button, "進入補捐助專區", key="portal_subsidy_only_go", type="primary"):
+            try:
+                st.query_params["view"] = "subsidy"
+            except Exception:
+                pass
+            st.rerun()
+
+
 def _render_password_login(secrets, compact=False):
     if not unified_login_ready(secrets):
         st.info("帳號密碼登入尚未設定完成。設定完成後，請使用義消專長資料庫的帳號與密碼。")
         return
     with st.form("portal_password_login"):
         account = st.text_input("帳號", placeholder="與義消專長資料庫相同")
+        st.caption("業務科室與利稻、泰源、都蘭、搜救犬分隊：用 ttfd 帳號與補捐助密碼（只能進補捐助專區）。")
         password = st.text_input("密碼", type="password")
         submitted = _wide(st.form_submit_button, "登入", type="primary")
     if not submitted:
         return
+    sub_identity, sub_acct, sub_err = subsidy_account_login(account, password)
+    if sub_identity or sub_err:
+        if not sub_identity:
+            st.error(sub_err)
+            return
+        st.session_state["portal_user"] = sub_identity
+        st.session_state["case_user"] = sub_acct
+        st.rerun()
     identity, err = unified_authenticate(account, password, secrets)
     if not identity:
         st.error(err)
