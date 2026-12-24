@@ -11,7 +11,8 @@ from datetime import datetime, timedelta, timezone
 import importlib
 import database as db
 from new_systems import (
-    NEW_SYSTEMS, render_replaced_task_content, render_sidebar_new_systems, render_system_for_task, render_system_highlights,
+    NEW_SYSTEMS, render_replaced_task_content, render_sidebar_new_systems, render_sidebar_system_button, render_system_for_task,
+    render_system_highlights,
 )
 from welfare_guide import render_welfare_guide
 
@@ -2265,6 +2266,8 @@ with st.sidebar:
     portal_ui.render_sidebar_title()
     # 義消單位在這裡登入一次，再跳到專長資料庫、評核與訓練系統。跟補捐助案件登入分開。
     portal_ui.render_portal_section(compact=True)
+    # 訓練安全管理平台用 Google 帳號登入，不經統一登入，直接開啟。
+    render_sidebar_system_button(st, "training_safety")
     st.markdown("---")
     portal_ui.render_sidebar_intro()
     st.markdown("---")
