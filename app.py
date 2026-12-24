@@ -29,6 +29,7 @@ import case_registry
 import subsidy_sso
 import portal_ui
 from styles.portal_theme import apply_portal_theme, header_html
+from styles.splash import render_splash
 import subsidy_content as sc
 from maintenance_auth import MAINTENANCE_DISABLED_MESSAGE, maintenance_passwords
 
@@ -110,6 +111,10 @@ st.set_page_config(
     layout="wide",
     initial_sidebar_state="expanded"
 )
+
+# 首頁開場動畫：每次瀏覽只播一次，其他檢視（?view=...）不播
+if not _PAGE_VIEW:
+    render_splash()
 
 # 初始化資料庫
 # 初始化資料庫
