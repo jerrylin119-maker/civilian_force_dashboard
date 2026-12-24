@@ -576,6 +576,10 @@ def _show_return_reason(reg, case):
     if "退回" not in case.status:
         return
     reason = reg.latest_return_reason(case.case_no)
+    if case.status == cr.SECOND_RETURNED_STATUS:
+        st.error(f"複審單位（{case['section_dept'] or '科室'}）退回大隊，原因：{reason or '（沒有留下原因）'}")
+        st.caption("請在「② 大隊初審」判斷：問題已釐清就選「通過」交回複審單位；需要分隊修正或補件就選「退回分隊修正」並寫原因。")
+        return
     if reason:
         st.error(f"退回原因：{reason}")
     else:
@@ -705,10 +709,13 @@ def _page_handle(reg, acct):
         return
     current = {"待大隊初審": "first_review", "待業務科收件": "second_review", "業務科複審中（已收件）": "reply",
                "待大隊收件": "second_review", "大隊複審中（已收件）": "reply",
-               cr.APPROVED: "reply", cr.SETTLE_WAITING: "settle_first", "核銷複審中": "settle_second"}.get(case.status)
+               cr.APPROVED: "reply", cr.SETTLE_WAITING: "settle_first", "核銷複審中": "settle_second",
+               cr.SECOND_RETURNED_STATUS: "first_review"}.get(case.status)
     for stage in STAGE_ORDER:
         if reg.can_edit(acct, stage, case):
             _stage_form(reg, acct, case, stage, expanded=(stage == current))
+            if stage == "second_review":
+                _return_to_battalion_form(reg, acct, case)
         elif reg.can_edit(acct, stage, case, ignore_lock=True):
             _stage_readonly(case, stage)
         elif acct.role == cr.ROLE_BATTALION and reg.can_view(acct, case) and stage != "defect":
@@ -824,6 +831,26 @@ def _pg():
 
 def pg_doc_no():
     return _pg().SUBMISSION_DOC_NO
+
+
+def _return_to_battalion_form(reg, acct, case):
+    """③ 收件後、函文前，複審單位發現問題可退回大隊初審。"""
+    if cr.battalion_led(case) or not cr._truthy(case["received"]) or cr._clean(case["approve_status"]):
+        return
+    with st.expander("↩️ 退回大隊初審（收件後審核發現問題時使用）"):
+        st.caption("案件會回到大隊，大隊看得到原因，再決定通過交回，或退回分隊修正補件。選了「本局已函文」之後就不能退回。")
+        with st.form(f"return_bn_{case.case_no}"):
+            reason = st.text_area("退回原因（必填，寫具體，例：建議表缺議員簽章、經費來源與計畫不符）")
+            go = st.form_submit_button("↩️ 退回大隊初審")
+        if go:
+            try:
+                reg.return_to_battalion(acct, case.case_no, reason)
+            except cr.RegistryError as exc:
+                st.error(str(exc))
+                return
+            invalidate_cases(reg)
+            st.session_state["case_flash"] = "已退回大隊初審。"
+            st.rerun()
 
 
 def _settle_submit_form(reg, acct, case):

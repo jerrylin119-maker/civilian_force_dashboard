@@ -50,7 +50,7 @@ MANUAL_EXTRA_CHECKS = (
 # 改了案件登錄相關程式（本檔、case_accounts、case_pages、subsidy_sso、suggestions）就把這個數字加 1，
 # 並同步改 app.py 的 _CASE_MODULES_REVISION：Streamlit 重新部署後只重跑 app.py，
 # 已載入記憶體的這些模組可能還是舊版，數字對不上時 app.py 會強制重新載入。
-MODULE_REVISION = 16
+MODULE_REVISION = 17
 
 ROLE_UNIT = "unit"            # 分隊承辦人
 ROLE_BATTALION = "battalion"  # 大隊
@@ -159,6 +159,9 @@ DEPT_STAGES = {"second_review", "reply", "settle_second", "defect"}
 # 只有公所補捐的案件由大隊主辦：「承辦科室」欄寫大隊名稱，上面這些階段改由該大隊辦理（初審、複審、發文）。
 
 FIRST_REVIEW_RESULTS =["通過", "退回分隊修正"]
+# 複審單位（科室）收件後、函文前發現問題，退回大隊初審：寫在初審結果欄，等大隊重新判斷（通過或退回分隊）
+SECOND_RETURNED = "複審退回大隊"
+SECOND_RETURNED_STATUS = "複審退回，待大隊處理"
 PURPOSES = ["設備費", "活動費"]
 # 核准進度、核銷進度改成固定選項，避免自由輸入（例如「核准」「已函文」）讓流程卡住。
 # 空白代表還沒填。既有的自由文字若不是下面的同義詞，會保留原值、不自動推進。
@@ -258,6 +261,11 @@ def stage_is_locked(case, stage):
     """下一階段已經開始時，這一階段鎖定。備註與缺失不受此限。"""
     if stage not in STAGE_SEQUENCE or case is None:
         return False
+    if stage == "first_review" and _clean(case["first_result"]) in (SECOND_RETURNED, "退回分隊修正") \
+            and not _clean(case["approve_status"]):
+        return False     # 複審退回大隊（或大隊再退分隊）：大隊初審重新開放
+    if stage == "first_review" and not _truthy(case["received"]) and not _clean(case["approve_status"]):
+        return False     # 分隊修正重送後還沒重新收件：複審欄位留著舊資料，不算已開始
     idx = STAGE_SEQUENCE.index(stage)
     return any(_stage_has_progress(case, later) for later in STAGE_SEQUENCE[idx + 1:])
 
@@ -755,9 +763,13 @@ def case_status(case):
         if approve == APPROVED and normalize_letter_back(case["letter_back"]) == LETTER_BACK_DONE:
             return EXECUTING         # 核准函已回寄：交回分隊辦活動、購置
         return approve
+    fr = _clean(case["first_result"])
+    if fr == SECOND_RETURNED:
+        return SECOND_RETURNED_STATUS
+    if fr and "退回" in fr:
+        return "退回分隊修正"
     if _truthy(case["received"]):
         return "大隊複審中（已收件）" if battalion_led(case) else "業務科複審中（已收件）"
-    fr = _clean(case["first_result"])
     if fr == "通過":
         return "待大隊收件" if battalion_led(case) else "待業務科收件"
     if fr:
@@ -790,7 +802,7 @@ def pending_for(case):
         return None
     if st.startswith("退回") or st in ("核銷退回分隊修正", EXECUTING):
         return ROLE_UNIT
-    if st in ("待大隊初審", SETTLE_WAITING):
+    if st in ("待大隊初審", SETTLE_WAITING, SECOND_RETURNED_STATUS):
         return ROLE_BATTALION
     if battalion_led(case):
         return ROLE_BATTALION
@@ -922,6 +934,9 @@ class CaseRegistry:
             return False
         admin = bool(getattr(account, "is_admin", False))
         locked = stage_is_locked(case, stage)
+        if case is not None and stage in ("second_review", "reply") and not ignore_lock \
+                and _clean(case["first_result"]) == SECOND_RETURNED:
+            return False        # 複審退回大隊中：等大隊處理完，③④ 暫時不能改
         role_ok = account.role in STAGE_ROLES.get(stage, ())
         if account.role == ROLE_BATTALION and stage in DEPT_STAGES and battalion_led(case):
             role_ok = True      # 大隊主辦的案件：③④⑥與缺失登記由大隊辦理
@@ -1215,6 +1230,9 @@ class CaseRegistry:
                 normalize_approve_status, "核准進度")
         if "letter_back" in clean:
             clean["letter_back"] = normalize_letter_back(clean["letter_back"])
+        if stage == "first_review" and not clean.get("first_result") \
+                and _clean(case["first_result"]) == SECOND_RETURNED:
+            clean["first_result"] = SECOND_RETURNED          # 大隊只改其他欄位時，保留「複審退回」
         if stage == "settle_first" and not clean.get("settle_first_result") \
                 and _clean(case["settle_first_result"]) == SETTLE_SUBMITTED:
             clean["settle_first_result"] = SETTLE_SUBMITTED      # 大隊只改其他欄位時，不要把「分隊已送核銷」清掉
@@ -1226,11 +1244,11 @@ class CaseRegistry:
         if stage == "first_review" or stage == "settle_first":
             res_key = "first_result" if stage == "first_review" else "settle_first_result"
             by_key = "first_by" if stage == "first_review" else "settle_first_by"
-            if clean.get(res_key) not in FIRST_REVIEW_RESULTS + ["", SETTLE_SUBMITTED]:
+            if clean.get(res_key) not in FIRST_REVIEW_RESULTS + ["", SETTLE_SUBMITTED, SECOND_RETURNED]:
                 raise RegistryError("審核結果只能是「通過」或「退回分隊修正」")
             if clean.get(res_key) and not clean.get(by_key):
                 clean[by_key] = account.label
-            if "退回" in (clean.get(res_key) or ""):
+            if "退回" in (clean.get(res_key) or "") and clean.get(res_key) != SECOND_RETURNED:
                 reason = _clean(return_reason).replace("；", "、").replace(";", "、")
                 if not reason:
                     raise RegistryError("退回分隊修正時必須填寫退回原因")
@@ -1292,12 +1310,40 @@ class CaseRegistry:
             for k in ("first_result", "first_by"):
                 cells[FIELDS[k][0]] = ""
             diff["first_result"] = f"{_clean(case['first_result'])} → （重送大隊初審）"
+            if _truthy(case["received"]):          # 複審退回後再退分隊：重送要重新收件
+                cells[FIELDS["received"][0]] = "FALSE"
+                cells[FIELDS["received_at"][0]] = ""
+                diff["received"] = "已收件 → （重送後重新收件）"
         if not cells:
             return {}
         with self._lock:
             self.store.write_cells(case.row_no, cells)
         self._log(account, case_no, "submit", diff, "分隊修正")
         return diff
+
+    # ---- 複審退回大隊
+    def return_to_battalion(self, account, case_no, reason):
+        """複審單位（科室）收件後、函文前發現問題，退回大隊初審。大隊看得到原因，再決定通過或退回分隊補件。"""
+        case = self.get(case_no)
+        if case is None:
+            raise RegistryError(f"找不到案件 {case_no}")
+        if not self.can_edit(account, "second_review", case):
+            raise RegistryError("只有承辦單位可以退回大隊")
+        if battalion_led(case):
+            raise RegistryError("大隊主辦的案件由大隊自行處理，不必退回大隊")
+        if not _truthy(case["received"]):
+            raise RegistryError("要先收件，審核後發現問題才能退回大隊")
+        if _clean(case["approve_status"]):
+            raise RegistryError("已經函文（選了「本局已函文」等進度），不能再退回大隊")
+        reason = _clean(reason).replace("；", "、").replace(";", "、")
+        if not reason:
+            raise RegistryError("請填寫退回原因，大隊才知道問題在哪裡")
+        _require_password_changed(account)
+        with self._lock:
+            self.store.write_cells(case.row_no, {FIELDS["first_result"][0]: SECOND_RETURNED})
+        changes = {"first_result": f"{_clean(case['first_result'])} → {SECOND_RETURNED}", "return_reason": reason}
+        self._log(account, case_no, "second_review", changes, "複審退回")
+        return changes
 
     # ---- 分隊執行計畫、送核銷
     def submit_settlement(self, account, case_no, note=""):

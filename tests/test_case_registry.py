@@ -855,3 +855,63 @@ class ReplyPermissionTests(unittest.TestCase):
     def test_battalion_edits_reply_when_it_leads(self):
         no = self._received("成功大隊")
         self.assertTrue(self.reg.can_edit(self.bn, "reply", self.reg.get(no)))
+
+
+class SecondReviewReturnTests(unittest.TestCase):
+    """複審（科室）收件後、函文前可退回大隊初審；大隊再通過交回，或退回分隊補件。"""
+
+    def setUp(self):
+        self.reg = cr.CaseRegistry(cr.MemoryStore(), today=date(2026, 10, 27))
+        self.unit = acct(cr.ROLE_UNIT)
+        self.bn = acct(cr.ROLE_BATTALION, "bn", display="邱")
+        self.sec = acct(cr.ROLE_SECTION, "搶救", battalion="", unit="災害搶救科")
+        self.no = self.reg.submit(self.unit, sample(section_dept="災害搶救科"))
+        self.reg.update_stage(self.bn, self.no, "first_review", _passed_review())
+
+    def _receive(self):
+        self.reg.update_stage(self.sec, self.no, "second_review", {"received": True, "apply_doc_no": "字1"})
+
+    def test_must_receive_first_and_need_reason(self):
+        with self.assertRaises(cr.RegistryError):
+            self.reg.return_to_battalion(self.sec, self.no, "缺章")
+        self._receive()
+        with self.assertRaises(cr.RegistryError):
+            self.reg.return_to_battalion(self.sec, self.no, " ")
+        with self.assertRaises(cr.RegistryError):
+            self.reg.return_to_battalion(self.bn, self.no, "缺章")
+
+    def test_return_then_battalion_passes_back(self):
+        self._receive()
+        self.reg.return_to_battalion(self.sec, self.no, "建議表缺議員簽章")
+        c = self.reg.get(self.no)
+        self.assertEqual((c.status, cr.pending_for(c)), (cr.SECOND_RETURNED_STATUS, cr.ROLE_BATTALION))
+        self.assertEqual(self.reg.latest_return_reason(self.no), "建議表缺議員簽章")
+        self.assertTrue(self.reg.can_edit(self.bn, "first_review", c))
+        self.assertFalse(self.reg.can_edit(self.sec, "second_review", c))
+        # 大隊只改審核人員：不會把退回狀態清掉
+        self.reg.update_stage(self.bn, self.no, "first_review", {"first_result": "", "first_by": "邱"})
+        self.assertEqual(self.reg.get(self.no).status, cr.SECOND_RETURNED_STATUS)
+        self.reg.update_stage(self.bn, self.no, "first_review", _passed_review())
+        c = self.reg.get(self.no)
+        self.assertEqual(c.status, "業務科複審中（已收件）")
+        self.assertEqual(c["apply_doc_no"], "字1")
+
+    def test_return_then_battalion_returns_to_unit(self):
+        self._receive()
+        self.reg.return_to_battalion(self.sec, self.no, "經費來源與計畫不符")
+        self.reg.update_stage(self.bn, self.no, "first_review", {"first_result": "退回分隊修正"}, return_reason="請補正經費來源")
+        c = self.reg.get(self.no)
+        self.assertEqual((c.status, cr.pending_for(c)), ("退回分隊修正", cr.ROLE_UNIT))
+        self.reg.resubmit(self.unit, self.no, {"plan_name": "修正後"})
+        c = self.reg.get(self.no)
+        self.assertEqual(c.status, "待大隊初審")
+        self.assertFalse(cr._truthy(c["received"]))
+        self.assertTrue(self.reg.can_edit(self.bn, "first_review", c))
+        self.reg.update_stage(self.bn, self.no, "first_review", _passed_review())
+        self.assertEqual(self.reg.get(self.no).status, "待業務科收件")
+
+    def test_cannot_return_after_letter_sent(self):
+        self._receive()
+        self.reg.update_stage(self.sec, self.no, "reply", {"approve_status": cr.SENT_TO_COUNTY})
+        with self.assertRaises(cr.RegistryError):
+            self.reg.return_to_battalion(self.sec, self.no, "太晚")
