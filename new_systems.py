@@ -5,6 +5,8 @@
 """
 import html
 
+from styles import portal_theme as theme
+
 NEW_SYSTEMS = [
     {
         "key": "roster_cert",
@@ -235,7 +237,6 @@ REPLACE_TASK_CONTENT = {
     "義消專長資料庫定期維護": "roster_cert",
     "115年義消評核": "assessment",
     "韌性臺灣－強化各類型義消科技化訓練與精進裝備中程計畫": "training_control",
-    "教育訓練管理": "training_safety",
 }
 
 
@@ -247,3 +248,16 @@ def render_replaced_task_content(st, task_title):
     _render_card(st, s)
     _render_steps(st, s)
     return True
+
+
+def render_sidebar_system_button(st, key):
+    """側邊欄的系統入口卡片：圖示、名稱和一顆直接開啟系統的按鈕（該系統自己的 Google 登入）。"""
+    s = _BY_KEY.get(key)
+    if not s or not s["entry_url"]:
+        return
+    with theme.card_container(f"pt-sys-{key}-side"):
+        st.markdown(theme.system_card_head(s["icon"], s["short"]), unsafe_allow_html=True)
+        try:
+            st.link_button(f"登入{s['short']} ↗", s["entry_url"], type="primary", width="stretch")
+        except TypeError:
+            st.link_button(f"登入{s['short']} ↗", s["entry_url"], type="primary", use_container_width=True)
