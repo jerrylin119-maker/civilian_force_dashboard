@@ -1651,3 +1651,38 @@ def case_stats(cases, year=None):
 
 def stat_years(cases):
     return sorted({y for y in (case_year(c) for c in cases) if y}, reverse=True)
+
+
+def next_step(case):
+    """案件下一步：(輪到的角色或 None, 輪到的單位名稱, 要辦的事)。給各頁面最下方的提示用。"""
+    st = case.status
+    if st == "已結案":
+        return None, "", "本案已結案（核銷已函發）"
+    if st == NOT_GRANTED:
+        return None, "", "本案未獲補助（入案研議），流程結束"
+    role = pending_for(case)
+    if role == ROLE_UNIT:
+        name = _clean(case["unit"]) or _clean(case["battalion"])
+    elif role == ROLE_BATTALION:
+        name = _clean(case["battalion"])
+    else:
+        name = _clean(case["section_dept"]) or "承辦科室（尚未指定）"
+    what = {
+        "退回分隊修正": "依退回原因修正後重新送出",
+        "核銷退回分隊修正": "依退回原因修正核銷資料後，重新送大隊核銷初審",
+        EXECUTING: "依核准函辦理計畫，辦完後送大隊核銷初審",
+        "待大隊初審": "② 大隊初審",
+        SECOND_RETURNED_STATUS: "② 大隊初審（複審退回：重新審查，或退回分隊補件）",
+        SETTLE_WAITING: "⑤ 核銷初審",
+        "待業務科收件": "③ 業務科複審（收件）",
+        "待大隊收件": "③ 複審（收件）",
+        "業務科複審中（已收件）": "③ 複審、函文補捐單位，填④ 補捐單位回覆進度",
+        "大隊複審中（已收件）": "③ 複審、函文補捐單位，填④ 補捐單位回覆進度",
+        SENT_TO_COUNTY: "④ 補捐單位回覆進度（等補捐單位核准）",
+        APPROVE_REVIEWING: "④ 補捐單位回覆進度（補捐單位審核中）",
+        APPROVED: "④ 補捐單位回覆進度（核准函回寄分隊後選「已回寄」）",
+        "核銷複審中": "⑥ 核銷複審（函發後選「已函發」結案）",
+    }.get(st)
+    if what is None:
+        what = "⑥ 核銷複審（" + st.replace("核銷：", "核銷") + "）" if st.startswith("核銷：") else st
+    return role, name, what

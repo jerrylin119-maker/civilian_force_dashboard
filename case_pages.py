@@ -759,6 +759,19 @@ def _page_handle(reg, acct):
             _stage_readonly(case, stage)
         elif acct.role == cr.ROLE_BATTALION and reg.can_view(acct, case) and stage != "defect":
             _stage_readonly(case, stage, view_only=True)    # 直屬上級：看得到科室的辦理進度，不能改
+    _next_step_notice(reg, acct, case)
+
+
+def _next_step_notice(reg, acct, case):
+    """大隊、科室頁面最下方：一句話說明案件現在輪到誰、要辦什麼（比照分隊頁面的提示）。"""
+    role, name, what = cr.next_step(case)
+    if role is None:
+        st.success(f"✅ {what}。")
+    elif reg.is_mine(acct, case):
+        st.warning(f"🔔 輪到您處理：{what}。請展開上方對應的階段填寫。")
+    else:
+        me = cr.ROLE_LABELS.get(acct.role, "")
+        st.info(f"這件案子目前不需要{me}處理，輪到「{name}」：{what}。")
 
 
 SETTLE_PACKAGE_STATUSES = (cr.EXECUTING, cr.SETTLE_WAITING, "核銷複審中", "已結案", cr.APPROVED)

@@ -1011,3 +1011,26 @@ class LetterBackImpliesApprovalTests(unittest.TestCase):
     def test_not_granted_cannot_mark_letter_back(self):
         with self.assertRaises(cr.RegistryError):
             self.reg.update_stage(self.sec, self.no, "reply", {"approve_status": cr.NOT_GRANTED, "letter_back": "已回寄"})
+
+
+class NextStepTests(unittest.TestCase):
+    def test_next_step_follows_flow(self):
+        reg = cr.CaseRegistry(cr.MemoryStore(), today=date(2026, 12, 28))
+        unit = acct(cr.ROLE_UNIT, unit="泰源分隊")
+        bn = acct(cr.ROLE_BATTALION, "bn", display="邱")
+        sec = acct(cr.ROLE_SECTION, "搶救", battalion="", unit="災害搶救科")
+        no = reg.submit(unit, sample(unit="泰源分隊", section_dept="災害搶救科"))
+        self.assertEqual(cr.next_step(reg.get(no))[:2], (cr.ROLE_BATTALION, "成功大隊"))
+        reg.update_stage(bn, no, "first_review", _passed_review())
+        role, name, what = cr.next_step(reg.get(no))
+        self.assertEqual((role, name), (cr.ROLE_SECTION, "災害搶救科"))
+        self.assertIn("③", what)
+        reg.update_stage(sec, no, "second_review", {"received": True, "apply_doc_no": "1"})
+        reg.update_stage(sec, no, "reply", {"approve_status": cr.APPROVED, "letter_back": "已回寄"})
+        self.assertEqual(cr.next_step(reg.get(no))[:2], (cr.ROLE_UNIT, "泰源分隊"))
+        reg.submit_settlement(unit, no)
+        self.assertIn("⑤", cr.next_step(reg.get(no))[2])
+        reg.update_stage(bn, no, "settle_first", {"settle_first_result": "通過"})
+        self.assertIn("⑥", cr.next_step(reg.get(no))[2])
+        reg.update_stage(sec, no, "settle_second", {"settle_status": "已函發"})
+        self.assertEqual(cr.next_step(reg.get(no)), (None, "", "本案已結案（核銷已函發）"))
