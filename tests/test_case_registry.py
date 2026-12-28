@@ -915,3 +915,26 @@ class SecondReviewReturnTests(unittest.TestCase):
         self.reg.update_stage(self.sec, self.no, "reply", {"approve_status": cr.SENT_TO_COUNTY})
         with self.assertRaises(cr.RegistryError):
             self.reg.return_to_battalion(self.sec, self.no, "太晚")
+
+
+class PlanYearNumberingTests(unittest.TestCase):
+    def test_plan_year_sources(self):
+        from datetime import date as _d
+        today = _d(2026, 12, 28)                     # 115 年 12 月
+        self.assertEqual(cr.plan_year({"year": 116}, today), 116)
+        self.assertEqual(cr.plan_year({"plan_name": "大豐義消分隊116年度汽機車火警搶救訓練活動計畫"}, today), 116)
+        self.assertEqual(cr.plan_year({"plan_name": "購置設備計畫", "date_start": _d(2027, 2, 8)}, today), 116)
+        self.assertEqual(cr.plan_year({"plan_name": "購置設備計畫", "date_start": "2027/02/08"}, today), 116)
+        self.assertEqual(cr.plan_year({"plan_name": "購置設備計畫"}, today), 115)
+        self.assertEqual(cr.plan_year({"plan_name": "某120年度計畫"}, today), 115)   # 不合理年度不採用
+
+    def test_december_submission_of_next_year_plan_gets_next_year_number(self):
+        reg = cr.CaseRegistry(cr.MemoryStore(), today=date(2026, 12, 28))
+        unit = acct(cr.ROLE_UNIT)
+        a = reg.submit(unit, sample())                                            # 115 年度計畫
+        b = reg.submit(unit, sample(plan_name="臺東縣消防局辦理成功義消分隊116年度績優表揚活動計畫",
+                                    date_start=date(2027, 2, 8), date_end=date(2027, 2, 8)))
+        c = reg.submit(unit, sample(plan_name="成功分隊116年度車禍救助訓練活動計畫"))
+        self.assertTrue(a.startswith("115-") and a.endswith("-0001"), a)
+        self.assertEqual(b.split("-")[0] + b[-5:], "116-0001")
+        self.assertEqual(c.split("-")[0] + c[-5:], "116-0002")

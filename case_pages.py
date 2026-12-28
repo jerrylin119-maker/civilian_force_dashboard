@@ -341,6 +341,7 @@ def _page_new(reg, acct, pg):
                 "battalion": battalion, "unit": unit, "officer": officer, "purpose": purpose, "plan_name": plan_name,
                 "date_start": ds, "date_end": de, "total": total, "applied": applied,
                 "source_kind": source_kind, "source_detail": source_detail, "section_dept": lead,
+                "year": (hand or {}).get("year", ""),
             }, source="計畫產生器" if hand else "手動填寫",
                detail=st.session_state.get("case_handoff_detail") if hand else None)
         except cr.RegistryError as exc:
@@ -1075,7 +1076,11 @@ def _page_delete(reg, acct):
         st.info(f"沒有符合「{kw}」的案件。")
         return
     label = {c.case_no: f"{c.case_no}｜{c['unit']}｜{c['plan_name']}｜{c.status}" for c in shown}
-    picks = st.multiselect(f"要刪除的案件（目前列出 {len(shown)} 件，可多選）", list(label), format_func=label.get)
+    pick_all = st.checkbox(f"全選目前列出的 {len(shown)} 件（例：搜尋「115-」後全選＝清空 115 年度案件）")
+    if pick_all:
+        picks = list(label)
+    else:
+        picks = st.multiselect(f"要刪除的案件（目前列出 {len(shown)} 件，可多選）", list(label), format_func=label.get)
     reason = st.text_input("刪除原因（必填）", placeholder="例：說明會示範用測試案件")
     if picks:
         st.dataframe(pd.DataFrame([{"案件編號": n, "說明": label[n].split("｜", 1)[1]} for n in picks]),

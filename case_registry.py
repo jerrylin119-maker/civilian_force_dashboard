@@ -50,7 +50,7 @@ MANUAL_EXTRA_CHECKS = (
 # 改了案件登錄相關程式（本檔、case_accounts、case_pages、subsidy_sso、suggestions）就把這個數字加 1，
 # 並同步改 app.py 的 _CASE_MODULES_REVISION：Streamlit 重新部署後只重跑 app.py，
 # 已載入記憶體的這些模組可能還是舊版，數字對不上時 app.py 會強制重新載入。
-MODULE_REVISION = 19
+MODULE_REVISION = 20
 
 ROLE_UNIT = "unit"            # 分隊承辦人
 ROLE_BATTALION = "battalion"  # 大隊
@@ -331,6 +331,27 @@ def to_int(v):
 def roc_year(d=None):
     d = d or date.today()
     return d.year - 1911
+
+
+def plan_year(data, today=None):
+    """案號用的年度：計畫的年度（例：12 月就登錄的 116 年度案件編成 116-台-0001）。
+    依序看 year 欄、計畫名稱的「○○○年度」、活動開始日期，都沒有才用登錄當天的民國年。"""
+    this = roc_year(today)
+    def ok(y):
+        return isinstance(y, int) and this - 1 <= y <= this + 1
+    y = to_int(data.get("year")) if data.get("year") not in (None, "") else None
+    if ok(y):
+        return y
+    m = re.search(r"(\d{3})年度", _clean(data.get("plan_name")))
+    if m and ok(int(m.group(1))):
+        return int(m.group(1))
+    d = data.get("date_start")
+    if isinstance(d, date):
+        return d.year - 1911 if ok(d.year - 1911) else this
+    m = re.match(r"\s*(\d{4})[/-]", _clean(d))
+    if m and ok(int(m.group(1)) - 1911):
+        return int(m.group(1)) - 1911
+    return this
 
 
 # ---------------------------------------------------------------- 帳號
@@ -1071,7 +1092,8 @@ class CaseRegistry:
             if same:
                 raise RegistryError(f"已有相同計畫名稱的案件（{same[0].case_no}），請勿重複登錄；"
                                     "若被退回請到「處理案件」修正後重新送審。")
-            case_no = self.next_case_no(data["battalion"], cases=cases)
+            year = plan_year(data, self._today)
+            case_no = self.next_case_no(data["battalion"], year=year, cases=cases)
             vals = {
                 "timestamp": now_text(), "battalion": data["battalion"], "unit": data["unit"],
                 "officer": data["officer"], "purpose": data["purpose"], "plan_name": data["plan_name"],
@@ -1093,7 +1115,8 @@ class CaseRegistry:
             # 同時間兩人登錄時，確認自己的編號沒有被別人佔用
             dupes = [c for c in self.cases() if c.case_no == case_no]
             if len(dupes) > 1:
-                case_no = self.next_case_no(data["battalion"], cases=[c for c in self.cases() if c.row_no != row_no])
+                case_no = self.next_case_no(data["battalion"], year=year,
+                                            cases=[c for c in self.cases() if c.row_no != row_no])
                 self.store.write_cells(row_no, {FIELDS["case_no"][0]: case_no})
         self._log(account, case_no, "submit", {k: vals[k] for k in ("plan_name", "applied", "section_dept") if vals[k]}, source)
         if detail:
@@ -1501,6 +1524,7 @@ def draft_from_plan(ctx, officer=""):
         "source_kind": kind_text,
         "source_detail": detail,
         "section_dept": lead_unit(ctx),
+        "year": ctx.year,
     }
 
 
