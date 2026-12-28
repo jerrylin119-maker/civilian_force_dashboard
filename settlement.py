@@ -13,7 +13,7 @@ from datetime import date
 
 import plan_generator as pg
 
-MODULE_REVISION = 1
+MODULE_REVISION = 3
 SNAPSHOT_LIMIT = 45000          # Google 試算表一格最多 5 萬字，留一點餘裕
 SELF_FUND = "自籌"
 GENERAL_AFFAIRS = "綜合企劃暨安全衛生科"
@@ -77,6 +77,7 @@ class Settlement:
     report_date: date = None
     doc_no: str = pg.SUBMISSION_DOC_NO
     contact_phone: str = ""
+    remarks: dict = dataclasses.field(default_factory=dict)   # 機關 → 收據備註（例：楊議員秋珍建議補助）
 
     @property
     def agencies(self):
@@ -116,6 +117,23 @@ def payer_groups(ctx):
         payer = pg.source_payer(s)
         out[payer] = out.get(payer, 0) + _num(s["amount"])
     return out
+
+
+def receipt_remarks(ctx):
+    """各補助機關的收據備註（印在第一聯備註欄）：
+    議員、代表建議的每人一行「○議員○○建議補助」；直接補助寫「臺東縣政府補助」「○○鄉公所補助」等。"""
+    lines = {}
+    for s in ctx.sources:
+        payer = pg.source_payer(s)
+        if s["kind"] in ("councilor", "rep"):
+            title = "議員" if s["kind"] == "councilor" else "代表"
+            called = pg._person_call(s["names"], title)
+            new = [f"{who}建議補助" for who in called.split("、") if who]
+        else:
+            new = [f"{payer}補助"]
+        bucket = lines.setdefault(payer, [])
+        bucket.extend(x for x in new if x not in bucket)
+    return {k: "\n".join(v) for k, v in lines.items() if v}
 
 
 def funders_text(ctx):
@@ -173,7 +191,7 @@ def settlement_from_ctx(ctx, case=None, today=None):
         plan_name=ctx.title2, plan_type=ctx.plan_type, org_title=pg.org_title(ctx),
         signoff=pg.submission_signoff_labels(ctx), lead=pg.lead_display(pg.lead_unit(ctx)),
         funders=funders_text(ctx), approvals=approvals, items=items, report_date=today or date.today(),
-        contact_phone=getattr(ctx, "contact_phone", "") or "")
+        contact_phone=getattr(ctx, "contact_phone", "") or "", remarks=receipt_remarks(ctx))
 
 
 def settlement_from_case(case, detail, today=None):
@@ -251,9 +269,11 @@ def attachment_list(s):
         out.append("實際經費收支明細表乙份。")
         if s.plan_type != "equipment":
             out.append("活動成果暨效益考核表乙份。")
+    n = len([a for a in s.agencies if s.income_actual(a)])
+    out.append(f"自行收納款項統一收據{_cn_count(n)}份（每個補助機關各乙份）。" if n > 1 else "自行收納款項統一收據乙份。")
     out.append("憑證黏貼單、收據及存摺影本乙份。")
     out.append("成果照片。")
-    if len(s.agencies) > 1:
+    if shared_items(s):
         out.append("支出機關分攤表及支出科目表分攤表各乙份。")
     if s.plan_type == "equipment":
         out.append("設備增加單報表。")
@@ -486,6 +506,165 @@ def build_county_ledger_xlsx(s, fiscal_year=None):
     ws.page_setup.paperSize = ws.PAPERSIZE_A4
     ws.page_setup.fitToWidth = 1
     ws.sheet_properties.pageSetUpPr.fitToPage = True
+    buf = io.BytesIO()
+    wb.save(buf)
+    return buf.getvalue()
+
+
+# ---------------------------------------------------------------- 自行收納款項統一收據、支出機關分攤表
+import os
+
+TEMPLATE_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "templates")
+RECEIPT_TEMPLATE = os.path.join(TEMPLATE_DIR, "self_receipt.xlsx")
+RECEIPT_STAMP = os.path.join(TEMPLATE_DIR, "receipt_stamp.png")
+SHARE_TEMPLATE = os.path.join(TEMPLATE_DIR, "expense_share.xlsx")
+AGENCY_SELF = "臺東縣消防局（自籌）"
+
+
+def _cn_count(n):
+    return "乙兩參肆伍陸柒捌玖拾"[n - 1] if 1 <= n <= 10 else str(n)
+
+
+def _roc(d):
+    return d.year - 1911, d.month, d.day
+
+
+def _sheet_title(text, used):
+    bad = '[]:*?/\\'
+    t = "".join("_" if ch in bad else ch for ch in str(text))[:28] or "工作表"
+    base, k = t, 2
+    while t in used:
+        t = f"{base[:26]}{k}"
+        k += 1
+    used.add(t)
+    return t
+
+
+def receipt_rows(s):
+    """每個有實際補助金額的機關一張收據：(機關, 金額, 事由, 備註)。"""
+    ref = {a["agency"]: a["ref"] for a in s.approvals}
+    out = []
+    for a in s.agencies:
+        amt = s.income_actual(a)
+        if amt <= 0:
+            continue
+        reason = f"臺東縣消防局辦理「{s.plan_name}」"
+        if ref.get(a):
+            reason += f"（案號：{ref[a]}）"
+        out.append((a, amt, reason, s.remarks.get(a) or f"{a}補助"))
+    return out
+
+
+def build_receipts_xlsx(s):
+    """自行收納款項統一收據：每個補助機關一個工作表（一頁四聯），比照局內範本；收入科目及代號不改。"""
+    import copy
+    from openpyxl import load_workbook
+    from openpyxl.drawing.image import Image as XLImage
+    from openpyxl.drawing.spreadsheet_drawing import TwoCellAnchor, AnchorMarker
+    from openpyxl.styles import Alignment
+
+    rows = receipt_rows(s)
+    if not rows:
+        return None
+    wb = load_workbook(RECEIPT_TEMPLATE)
+    base = wb.active
+    y, m, d = _roc(s.report_date)
+    used = set()
+    for agency, amt, reason, remark in rows:
+        ws = wb.copy_worksheet(base)
+        ws.title = _sheet_title(agency, used)
+        for attr in ("page_setup", "page_margins", "print_options"):
+            setattr(ws, attr, copy.copy(getattr(base, attr)))
+        ws.print_area = "B1:S48"
+        _fit(ws, pages_tall=2)
+        ws.sheet_properties.pageSetUpPr.fitToPage = False      # 用固定縮放，分頁才會照下面的位置
+        ws.page_setup.scale = 72
+        from openpyxl.worksheet.pagebreak import Break, RowBreak
+        ws.row_breaks = RowBreak()
+        ws.row_breaks.append(Break(id=25))          # 一張 A4 兩聯：第一、二聯一頁，第三、四聯一頁
+        for r in (2, 16, 27, 40):
+            ws[f"B{r}"] = str(base[f"B{r}"].value or "").replace("（115）", f"（{y}）")
+        ws["F3"], ws["I3"], ws["K3"] = y, m, d
+        ws["B6"] = agency
+        ws["F6"] = reason
+        ws["K6"] = amt
+        ws["S6"] = remark or None
+        if remark:                                        # 第一聯備註：多位議員時每人一行，字放得下
+            lines = remark.split("\n")
+            longest = max(len(x) for x in lines)
+            size = 7 if longest <= 9 and len(lines) <= 8 else 6 if longest <= 11 else 5
+            ws["S6"].alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+            f = copy.copy(ws["S6"].font)
+            f.sz = size
+            ws["S6"].font = f
+        if os.path.exists(RECEIPT_STAMP):
+            img = XLImage(RECEIPT_STAMP)
+            img.width, img.height = 118, 71
+            img.anchor = TwoCellAnchor(editAs="oneCell",        # 比照原範本戳記的位置與大小
+                                       _from=AnchorMarker(col=1, colOff=42480, row=0, rowOff=304920),
+                                       to=AnchorMarker(col=2, colOff=123480, row=2, rowOff=62640))
+            ws.add_image(img)
+    wb.remove(base)
+    buf = io.BytesIO()
+    wb.save(buf)
+    return buf.getvalue()
+
+
+def _fit(ws, pages_tall):
+    """寬度縮到一頁 A4 直式，高度最多 pages_tall 頁。"""
+    from openpyxl.worksheet.properties import PageSetupProperties
+    ws.page_setup.paperSize = ws.PAPERSIZE_A4
+    ws.page_setup.orientation = "portrait"
+    ws.page_setup.fitToWidth = 1
+    ws.page_setup.fitToHeight = pages_tall
+    ws.sheet_properties.pageSetUpPr = PageSetupProperties(fitToPage=True)
+
+
+def shared_items(s):
+    """要附支出機關分攤表的項目：同一筆支出由兩個以上補助機關分攤。"""
+    out = []
+    for it in s.items:
+        payers = [a for a, v in it["alloc"].items() if a != SELF_FUND and _num(v) > 0]
+        if len(payers) >= 2:
+            out.append(it)
+    return out
+
+
+def build_share_xlsx(s):
+    """支出機關分攤表：每筆由多個機關分攤的支出，動用幾個補助機關就印 N+1 張（各機關各一張，另一張給消防局）。"""
+    import copy
+    from openpyxl import load_workbook
+
+    items = shared_items(s)
+    if not items:
+        return None
+    wb = load_workbook(SHARE_TEMPLATE)
+    base = wb.active
+    y, m, d = _roc(s.report_date)
+    used = set()
+    for n, it in enumerate(items, start=1):
+        total = _num(it["actual"])
+        parts = [(a, _num(v)) for a, v in it["alloc"].items() if a != SELF_FUND and _num(v) > 0]
+        if _num(it["alloc"].get(SELF_FUND)):
+            parts.append((AGENCY_SELF, _num(it["alloc"][SELF_FUND])))
+        payers = [a for a, _ in parts if a != AGENCY_SELF]
+        for copy_for in payers + ["消防局存查"]:
+            ws = wb.copy_worksheet(base)
+            ws.title = _sheet_title(f"{n}{it['name'][:8]}-{copy_for[:8]}", used)
+            for attr in ("page_setup", "page_margins", "print_options"):
+                setattr(ws, attr, copy.copy(getattr(base, attr)))
+            ws.print_area = "A1:H24"
+            _fit(ws, pages_tall=1)
+            ws["A2"] = f"民  國{y}年{m}月{d}日 "
+            ws["A3"] = f"所屬年度月份 :{y}年度{m}月份   總金額新台幣:{pg.to_cn_amount(total)}元整"
+            for k, (agency, amt) in enumerate(parts[:8]):
+                r = 5 + k
+                ws[f"A{r}"] = agency
+                ws[f"C{r}"] = (amt / total) if total else 0
+                ws[f"E{r}"] = amt
+            ws["C13"] = "=SUM(C5:C12)"
+            ws["E13"] = "=SUM(E5:E12)"
+    wb.remove(base)
     buf = io.BytesIO()
     wb.save(buf)
     return buf.getvalue()

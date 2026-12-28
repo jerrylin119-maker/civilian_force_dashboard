@@ -730,7 +730,7 @@ def _settle_package(reg, acct, case):
     import hashlib
     import settlement as sm
     from datetime import date as _date
-    with st.expander("📦 核銷資料產生（核銷陳報單、計畫書、概算表、收支清單、實際總收入支出明細表）",
+    with st.expander("📦 核銷資料產生（核銷陳報單、計畫書、概算表、收支清單、明細表、統一收據、分攤表）",
                      expanded=case.status in (cr.EXECUTING, "核銷退回分隊修正")):
         try:
             detail = reg.submission_detail(case.case_no) or {}
@@ -774,7 +774,8 @@ def _settle_package(reg, acct, case):
                   "alloc": {}} for r in it.to_dict("records")]
         s = sm.Settlement(plan_name=base.plan_name, plan_type=base.plan_type, org_title=base.org_title,
                           signoff=base.signoff, lead=base.lead, funders=base.funders, approvals=approvals,
-                          items=items, report_date=report_date, doc_no=doc_no, contact_phone=phone)
+                          items=items, report_date=report_date, doc_no=doc_no, contact_phone=phone,
+                          remarks=dict(base.remarks))
         sm.allocate(s.items, [(a["agency"], a["amount"]) for a in approvals])
 
         st.markdown("**③ 各機關分攤**（收支清單要列明每個項目由哪個機關支付；預設依機關順序填滿，可改）")
@@ -820,6 +821,21 @@ def _settle_package(reg, acct, case):
             b5.download_button("📒 6. 收支清單（縣府，Excel）", data=sm.build_county_ledger_xlsx(s),
                                file_name=f"{safe}收支清單.xlsx", use_container_width=True,
                                mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+        xlsx_mime = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        b6, b7 = st.columns(2)
+        receipts = sm.build_receipts_xlsx(s)
+        n_rcpt = len(sm.receipt_rows(s))
+        if receipts:
+            b6.download_button(f"🧾 自行收納款項統一收據（{n_rcpt} 張，Excel）", data=receipts,
+                               file_name=f"{safe}自行收納款項統一收據.xlsx", use_container_width=True, mime=xlsx_mime)
+        share = sm.build_share_xlsx(s)
+        if share:
+            b7.download_button("⚖️ 支出機關分攤表（Excel）", data=share,
+                               file_name=f"{safe}支出機關分攤表.xlsx", use_container_width=True, mime=xlsx_mime)
+        st.caption("統一收據：每個補助機關一張（一張四聯，印在兩頁 A4），收入科目及代號固定為本局帳戶；"
+                   "字號由行政科出納填寫。"
+                   + ("支出機關分攤表：同一筆支出由多個機關分攤時才需要，每筆印「補助機關數＋1」張，多的一張給消防局。"
+                      if share else "本案沒有同一筆支出由多個機關分攤，不需要支出機關分攤表。"))
         st.caption("3. 核准公文、7. 成果照片由申請單位自行檢附；憑證黏貼單、收據及存摺影本也請一併附上。"
                    "各公所的實際總收入支出明細表格式大同小異，若公所另有指定格式，請把數字照抄到公所格式。")
 

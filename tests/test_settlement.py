@@ -126,3 +126,74 @@ class SettlementTests(unittest.TestCase):
         s = sm.settlement_from_case(reg.get(no), reg.submission_detail(no) or {})
         self.assertEqual(s.agencies, ["臺東縣政府"])
         self.assertEqual(s.plan_name, "舊案")
+
+
+class TestReceiptsAndShare(unittest.TestCase):
+    def setUp(self):
+        import datetime
+        self.s = sm.settlement_from_ctx(dafeng(), today=datetime.date(2026, 8, 18))
+        self.s.approvals[0].update(ref="115100673")
+        allocs = [{"臺東縣政府": 25000}, {"臺東縣政府": 53800}, {"臺東縣政府": 21200, sm.SELF_FUND: 4600},
+                  {"臺東市公所": 21285}, {"臺東市公所": 8315}]
+        for it, al in zip(self.s.items, allocs):
+            it["alloc"] = dict(al)
+
+    def test_one_receipt_per_agency(self):
+        import io as _io, openpyxl
+        wb = openpyxl.load_workbook(_io.BytesIO(sm.build_receipts_xlsx(self.s)))
+        self.assertEqual(wb.sheetnames, ["臺東縣政府", "臺東市公所"])
+        ws = wb["臺東縣政府"]
+        self.assertEqual(ws["B6"].value, "臺東縣政府")
+        self.assertEqual(ws["K6"].value, 100000)
+        self.assertIn("案號：115100673", ws["F6"].value)
+        self.assertIn(self.s.plan_name, ws["F6"].value)
+        self.assertIn("023038195559", ws["D6"].value)        # 收入科目不改
+        self.assertEqual((ws["F3"].value, ws["I3"].value, ws["K3"].value), (115, 8, 18))
+        self.assertIn("建議補助", ws["S6"].value)
+        self.assertEqual(wb["臺東市公所"]["K6"].value, 29600)
+        self.assertEqual(len(ws._images), 1)                 # 機關戳記
+
+    def test_no_share_table_without_split(self):
+        self.assertIsNone(sm.build_share_xlsx(self.s))
+        self.assertFalse(any("分攤表" in x for x in sm.attachment_list(self.s)))
+
+    def test_share_table_n_plus_one(self):
+        import io as _io, openpyxl
+        self.s.items[0]["alloc"] = {"臺東縣政府": 20400, "臺東市公所": 4600}
+        self.s.items[4]["alloc"] = {"臺東市公所": 3715}
+        wb = openpyxl.load_workbook(_io.BytesIO(sm.build_share_xlsx(self.s)))
+        self.assertEqual(len(wb.sheetnames), 3)
+        self.assertTrue(wb.sheetnames[-1].endswith("消防局存查"))
+        ws = wb.worksheets[0]
+        self.assertEqual([ws["A5"].value, ws["E5"].value, ws["A6"].value, ws["E6"].value],
+                         ["臺東縣政府", 20400, "臺東市公所", 4600])
+        self.assertAlmostEqual(ws["C5"].value, 0.816)
+        self.assertIn("貳萬伍仟元整", ws["A3"].value)
+        self.assertTrue(any("分攤表" in x for x in sm.attachment_list(self.s)))
+
+
+class TestReceiptRemarks(unittest.TestCase):
+    def ctx(self, sources):
+        d = pg.case_inputs("equip_rescue", TODAY)
+        d["sources"] = sources
+        return pg.context_from_inputs(d, "equipment")
+
+    def test_all_councilors_listed_one_per_line(self):
+        c = self.ctx([{"kind": "議員", "names": "簡維國、楊秋珍", "amount": 50000},
+                      {"kind": "議員", "names": "黃治維", "amount": 30000}])
+        self.assertEqual(sm.receipt_remarks(c)["臺東縣政府"],
+                         "簡議員維國建議補助\n楊議員秋珍建議補助\n黃議員治維建議補助")
+
+    def test_direct_subsidy_names_the_agency(self):
+        c = self.ctx([{"kind": "直接補助", "township": "臺東縣政府", "amount": 20000},
+                      {"kind": "直接補助", "township": "臺東市公所", "amount": 10000},
+                      {"kind": "直接補助", "township": "臺東縣議會", "amount": 10000}])
+        r = sm.receipt_remarks(c)
+        self.assertEqual(r.get("臺東縣政府"), "臺東縣政府補助")
+        self.assertEqual(r.get("臺東市公所"), "臺東市公所補助")
+        self.assertEqual(r.get("臺東縣議會"), "臺東縣議會補助")
+
+    def test_councilor_plus_direct_county(self):
+        c = self.ctx([{"kind": "議員", "names": "簡維國", "amount": 50000},
+                      {"kind": "直接補助", "township": "臺東縣政府", "amount": 20000}])
+        self.assertEqual(sm.receipt_remarks(c)["臺東縣政府"], "簡議員維國建議補助\n臺東縣政府補助")
