@@ -13,7 +13,7 @@ from datetime import date
 
 import plan_generator as pg
 
-MODULE_REVISION = 9
+MODULE_REVISION = 10
 SNAPSHOT_LIMIT = 45000          # Google 試算表一格最多 5 萬字，留一點餘裕
 SELF_FUND = "自籌"
 GENERAL_AFFAIRS = "綜合企劃暨安全衛生科"
@@ -328,7 +328,7 @@ def attachment_list(s):
     out.append("憑證黏貼單、收據及存摺影本乙份。")
     out.append("成果照片。")
     if shared_items(s):
-        out.append("支出機關分攤表及支出科目表分攤表各乙份。")
+        out.append("支出機關分攤表乙份。")     # 支出科目分攤表是局內不同科目共同支應時才用，補捐核銷不附
     if s.plan_type == "equipment":
         out.append("設備增加單報表。")
     return out

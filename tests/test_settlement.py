@@ -322,3 +322,13 @@ class TestSettlementPrefillPerAgency(unittest.TestCase):
         got = {a["agency"]: (a["ref"], a["amount"]) for a in s.approvals}
         self.assertEqual(got["臺東縣政府"], ("116001001", 90000))
         self.assertEqual(got["臺東市公所"], ("東市1150001", 29600))
+
+
+class TestNoSubjectShareTable(unittest.TestCase):
+    def test_only_agency_share_table_listed(self):
+        import datetime
+        s = sm.settlement_from_ctx(dafeng(), today=datetime.date(2026, 12, 28))
+        s.items[0]["alloc"] = {"臺東縣政府": 20400, "臺東市公所": 4600}
+        att = sm.attachment_list(s)
+        self.assertIn("支出機關分攤表乙份。", att)
+        self.assertFalse(any("支出科目" in x for x in att))
