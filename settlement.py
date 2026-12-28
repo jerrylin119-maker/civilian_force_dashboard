@@ -13,7 +13,7 @@ from datetime import date
 
 import plan_generator as pg
 
-MODULE_REVISION = 5
+MODULE_REVISION = 6
 SNAPSHOT_LIMIT = 45000          # Google 試算表一格最多 5 萬字，留一點餘裕
 SELF_FUND = "自籌"
 GENERAL_AFFAIRS = "綜合企劃暨安全衛生科"
@@ -81,7 +81,7 @@ class Settlement:
 
     @property
     def agencies(self):
-        return [a["agency"] for a in self.approvals if a["agency"]]
+        return order_agencies(a["agency"] for a in self.approvals if a["agency"])
 
     @property
     def budget_total(self):
@@ -169,6 +169,28 @@ def funders_text(ctx):
     return "及".join(parts)
 
 
+def agency_rank(name):
+    """補助機關排序：縣政府、縣議會、各鄉鎮市公所，其他機關最後（自籌另外放在最右邊）。"""
+    n = str(name or "")
+    if "縣政府" in n:
+        return 0
+    if "議會" in n:
+        return 1
+    if "公所" in n:
+        return 2
+    return 3
+
+
+def order_agencies(names):
+    """依 agency_rank 排序，同一類保留原本順序、去掉重複。"""
+    names = list(dict.fromkeys(n for n in names if n))
+    return sorted(names, key=lambda n: (agency_rank(n), names.index(n)))
+
+
+def order_approvals(approvals):
+    return sorted(approvals, key=lambda a: agency_rank(a.get("agency")))
+
+
 def allocate(items, agencies_amounts):
     """預設分攤：依機關順序、依項目順序填滿各機關實際補助額；超過補助總額的部分列自籌。
     agencies_amounts: [(機關, 核定金額)]。回傳每個項目的 alloc。"""
@@ -193,7 +215,8 @@ def allocate(items, agencies_amounts):
 def settlement_from_ctx(ctx, case=None, today=None):
     """用申請時的計畫內容建立核銷資料預設值；核准案號、核准金額先帶入案件④的資料。"""
     groups = payer_groups(ctx)
-    approvals = [{"agency": a, "date": "", "doc_no": "", "amount": amt, "ref": ""} for a, amt in groups.items()]
+    approvals = order_approvals([{"agency": a, "date": "", "doc_no": "", "amount": amt, "ref": ""}
+                                 for a, amt in groups.items()])
     if case is not None and len(approvals) == 1:
         approvals[0]["ref"] = str(case["approve_no"] or "").strip()
         amt = _num(case["approve_amount"])

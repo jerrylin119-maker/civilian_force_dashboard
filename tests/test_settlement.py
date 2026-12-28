@@ -233,3 +233,16 @@ class TestSettlementMeet(unittest.TestCase):
         import datetime
         s = sm.settlement_from_ctx(dafeng(), today=datetime.date(2026, 8, 18))
         self.assertNotIn("民力運用及訓練科", sm.meet_units(s)[1:])
+
+
+class TestAgencyOrder(unittest.TestCase):
+    def test_county_council_townships_then_others(self):
+        names = ["臺東市公所", "其他基金會", "臺東縣議會", "池上鄉公所", "臺東縣政府"]
+        self.assertEqual(sm.order_agencies(names), ["臺東縣政府", "臺東縣議會", "臺東市公所", "池上鄉公所", "其他基金會"])
+
+    def test_settlement_columns_follow_order(self):
+        import datetime
+        s = sm.settlement_from_ctx(dafeng(), today=datetime.date(2026, 8, 18))
+        s.approvals = [{"agency": "臺東市公所", "amount": 1}, {"agency": "臺東縣議會", "amount": 1},
+                       {"agency": "臺東縣政府", "amount": 1}]
+        self.assertEqual(s.agencies, ["臺東縣政府", "臺東縣議會", "臺東市公所"])

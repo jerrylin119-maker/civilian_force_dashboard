@@ -803,6 +803,7 @@ def _settle_package(reg, acct, case):
                       "doc_no": str(r["核定文號"] or "").strip(), "amount": sm._num(r["核定金額"]),
                       "ref": str(r["案號"] or "").strip()}
                      for r in ap.to_dict("records") if str(r.get("補助機關") or "").strip()]
+        approvals = sm.order_approvals(approvals)      # 縣政府、縣議會、各鄉鎮市公所的順序
 
         st.markdown("**② 實際支出**（項目與預算金額照申請時的概算表；項目名稱可改成實際購買品名，填實際金額）")
         it = pd.DataFrame([{"項目名稱": i["name"], "預算金額": i["budget"], "實際金額": i["actual"]} for i in base.items])
@@ -818,6 +819,8 @@ def _settle_package(reg, acct, case):
         sm.allocate(s.items, [(a["agency"], a["amount"]) for a in approvals])
 
         st.markdown("**③ 各機關分攤**（收支清單要列明每個項目由哪個機關支付；預設依機關順序填滿，可改）")
+        st.caption("欄位順序：臺東縣政府、臺東縣議會、各鄉鎮市公所，最右邊是自籌。"
+                   "有其他機關補助時，在上面「① 核定公文」新增一列填該機關，這裡就會多一欄。")
         cols = s.agencies + [sm.SELF_FUND]
         al = pd.DataFrame([{"項目名稱": i["name"], "實際金額": i["actual"], **{c: i["alloc"].get(c, 0) for c in cols}}
                            for i in s.items])
