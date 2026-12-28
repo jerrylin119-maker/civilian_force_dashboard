@@ -791,8 +791,8 @@ def _page_handle(reg, acct):
     _show_return_reason(reg, case)
     _show_team_status(reg, case)
     _render_submission_summary(reg, acct, case)
-    if case.status in SETTLE_PACKAGE_STATUSES or case.status.startswith("核銷"):
-        _settle_package(reg, acct, case)
+    if acct.role == cr.ROLE_UNIT and (case.status in SETTLE_PACKAGE_STATUSES or case.status.startswith("核銷")):
+        _settle_package(reg, acct, case)          # 核銷資料由申請單位（分隊）製作；大隊、科室不顯示
     if acct.role == cr.ROLE_UNIT:
         if case.status in (cr.EXECUTING, "核銷退回分隊修正"):
             _settle_submit_form(reg, acct, case)
