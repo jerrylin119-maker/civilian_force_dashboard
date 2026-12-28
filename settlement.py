@@ -13,7 +13,7 @@ from datetime import date
 
 import plan_generator as pg
 
-MODULE_REVISION = 3
+MODULE_REVISION = 4
 SNAPSHOT_LIMIT = 45000          # Google 試算表一格最多 5 萬字，留一點餘裕
 SELF_FUND = "自籌"
 GENERAL_AFFAIRS = "綜合企劃暨安全衛生科"
@@ -119,21 +119,36 @@ def payer_groups(ctx):
     return out
 
 
+def _join_people(people):
+    """簡議員維國、張議員國洲、陳議員志峰及黃議員治維"""
+    return people[0] if len(people) == 1 else "、".join(people[:-1]) + "及" + people[-1]
+
+
 def receipt_remarks(ctx):
     """各補助機關的收據備註（印在第一聯備註欄）：
-    議員、代表建議的每人一行「○議員○○建議補助」；直接補助寫「臺東縣政府補助」「○○鄉公所補助」等。"""
-    lines = {}
+    議員（代表）建議的合成一句「簡議員維國、張議員國洲及黃議員治維建議補助」；
+    直接補助寫「臺東縣政府補助」「○○鄉公所補助」「臺東縣議會補助」等。"""
+    people, direct, order = {}, {}, []
     for s in ctx.sources:
         payer = pg.source_payer(s)
+        if payer not in order:
+            order.append(payer)
         if s["kind"] in ("councilor", "rep"):
             title = "議員" if s["kind"] == "councilor" else "代表"
-            called = pg._person_call(s["names"], title)
-            new = [f"{who}建議補助" for who in called.split("、") if who]
+            bucket = people.setdefault(payer, [])
+            bucket.extend(w for w in pg._person_call(s["names"], title).split("、") if w and w not in bucket)
         else:
-            new = [f"{payer}補助"]
-        bucket = lines.setdefault(payer, [])
-        bucket.extend(x for x in new if x not in bucket)
-    return {k: "\n".join(v) for k, v in lines.items() if v}
+            direct[payer] = True
+    out = {}
+    for payer in order:
+        lines = []
+        if people.get(payer):
+            lines.append(f"{_join_people(people[payer])}建議補助")
+        if direct.get(payer):
+            lines.append(f"{payer}補助")
+        if lines:
+            out[payer] = "\n".join(lines)
+    return out
 
 
 def funders_text(ctx):
@@ -540,6 +555,13 @@ def _sheet_title(text, used):
     return t
 
 
+def full_agency(name, sep=""):
+    """公所寫全銜：臺東市公所 → 臺東縣臺東市公所（收據上分兩行：臺東縣／臺東市公所）。"""
+    if name.endswith("公所") and not name.startswith("臺東縣"):
+        return f"臺東縣{sep}{name}"
+    return name
+
+
 def receipt_rows(s):
     """每個有實際補助金額的機關一張收據：(機關, 金額, 事由, 備註)。"""
     ref = {a["agency"]: a["ref"] for a in s.approvals}
@@ -555,6 +577,15 @@ def receipt_rows(s):
     return out
 
 
+def _replace_rich(value, old, new):
+    """取代文字但保留每段字型（標題大字、底線）。"""
+    from openpyxl.cell.rich_text import CellRichText, TextBlock
+    if isinstance(value, CellRichText):
+        return CellRichText([TextBlock(b.font, b.text.replace(old, new)) if isinstance(b, TextBlock)
+                             else b.replace(old, new) for b in value])
+    return str(value or "").replace(old, new)
+
+
 def build_receipts_xlsx(s):
     """自行收納款項統一收據：每個補助機關一個工作表（一頁四聯），比照局內範本；收入科目及代號不改。"""
     import copy
@@ -566,7 +597,7 @@ def build_receipts_xlsx(s):
     rows = receipt_rows(s)
     if not rows:
         return None
-    wb = load_workbook(RECEIPT_TEMPLATE)
+    wb = load_workbook(RECEIPT_TEMPLATE, rich_text=True)   # 保留標題「自行收納款項統一收據」大字加底線
     base = wb.active
     y, m, d = _roc(s.report_date)
     used = set()
@@ -583,16 +614,17 @@ def build_receipts_xlsx(s):
         ws.row_breaks = RowBreak()
         ws.row_breaks.append(Break(id=25))          # 一張 A4 兩聯：第一、二聯一頁，第三、四聯一頁
         for r in (2, 16, 27, 40):
-            ws[f"B{r}"] = str(base[f"B{r}"].value or "").replace("（115）", f"（{y}）")
+            ws[f"B{r}"] = _replace_rich(base[f"B{r}"].value, "（115）", f"（{y}）")
         ws["F3"], ws["I3"], ws["K3"] = y, m, d
-        ws["B6"] = agency
+        ws["B6"] = full_agency(agency, "\n")
         ws["F6"] = reason
         ws["K6"] = amt
         ws["S6"] = remark or None
         if remark:                                        # 第一聯備註：多位議員時每人一行，字放得下
             lines = remark.split("\n")
             longest = max(len(x) for x in lines)
-            size = 7 if longest <= 9 and len(lines) <= 8 else 6 if longest <= 11 else 5
+            total = sum(len(x) for x in lines)
+            size = 7 if total <= 40 else 6 if total <= 60 else 5
             ws["S6"].alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
             f = copy.copy(ws["S6"].font)
             f.sz = size
@@ -638,7 +670,7 @@ def build_share_xlsx(s):
     items = shared_items(s)
     if not items:
         return None
-    wb = load_workbook(SHARE_TEMPLATE)
+    wb = load_workbook(SHARE_TEMPLATE, rich_text=True)
     base = wb.active
     y, m, d = _roc(s.report_date)
     used = set()
@@ -659,7 +691,7 @@ def build_share_xlsx(s):
             ws["A3"] = f"所屬年度月份 :{y}年度{m}月份   總金額新台幣:{pg.to_cn_amount(total)}元整"
             for k, (agency, amt) in enumerate(parts[:8]):
                 r = 5 + k
-                ws[f"A{r}"] = agency
+                ws[f"A{r}"] = full_agency(agency)
                 ws[f"C{r}"] = (amt / total) if total else 0
                 ws[f"E{r}"] = amt
             ws["C13"] = "=SUM(C5:C12)"

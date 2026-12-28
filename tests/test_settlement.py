@@ -151,6 +151,7 @@ class TestReceiptsAndShare(unittest.TestCase):
         self.assertEqual((ws["F3"].value, ws["I3"].value, ws["K3"].value), (115, 8, 18))
         self.assertIn("建議補助", ws["S6"].value)
         self.assertEqual(wb["臺東市公所"]["K6"].value, 29600)
+        self.assertEqual(wb["臺東市公所"]["B6"].value, "臺東縣\n臺東市公所")
         self.assertEqual(len(ws._images), 1)                 # 機關戳記
 
     def test_no_share_table_without_split(self):
@@ -166,7 +167,7 @@ class TestReceiptsAndShare(unittest.TestCase):
         self.assertTrue(wb.sheetnames[-1].endswith("消防局存查"))
         ws = wb.worksheets[0]
         self.assertEqual([ws["A5"].value, ws["E5"].value, ws["A6"].value, ws["E6"].value],
-                         ["臺東縣政府", 20400, "臺東市公所", 4600])
+                         ["臺東縣政府", 20400, "臺東縣臺東市公所", 4600])
         self.assertAlmostEqual(ws["C5"].value, 0.816)
         self.assertIn("貳萬伍仟元整", ws["A3"].value)
         self.assertTrue(any("分攤表" in x for x in sm.attachment_list(self.s)))
@@ -181,8 +182,9 @@ class TestReceiptRemarks(unittest.TestCase):
     def test_all_councilors_listed_one_per_line(self):
         c = self.ctx([{"kind": "議員", "names": "簡維國、楊秋珍", "amount": 50000},
                       {"kind": "議員", "names": "黃治維", "amount": 30000}])
-        self.assertEqual(sm.receipt_remarks(c)["臺東縣政府"],
-                         "簡議員維國建議補助\n楊議員秋珍建議補助\n黃議員治維建議補助")
+        self.assertEqual(sm.receipt_remarks(c)["臺東縣政府"], "簡議員維國、楊議員秋珍及黃議員治維建議補助")
+        c = self.ctx([{"kind": "代表", "names": "陳孟伸、林志明", "township": "臺東市公所", "amount": 5000}])
+        self.assertEqual(sm.receipt_remarks(c)["臺東市公所"], "陳代表孟伸及林代表志明建議補助")
 
     def test_direct_subsidy_names_the_agency(self):
         c = self.ctx([{"kind": "直接補助", "township": "臺東縣政府", "amount": 20000},
@@ -197,3 +199,15 @@ class TestReceiptRemarks(unittest.TestCase):
         c = self.ctx([{"kind": "議員", "names": "簡維國", "amount": 50000},
                       {"kind": "直接補助", "township": "臺東縣政府", "amount": 20000}])
         self.assertEqual(sm.receipt_remarks(c)["臺東縣政府"], "簡議員維國建議補助\n臺東縣政府補助")
+
+
+class TestReceiptLayout(unittest.TestCase):
+    def test_title_keeps_rich_text_and_medium_borders(self):
+        import datetime, io as _io, openpyxl
+        from openpyxl.cell.rich_text import CellRichText
+        s = sm.settlement_from_ctx(dafeng(), today=datetime.date(2026, 8, 18))
+        ws = openpyxl.load_workbook(_io.BytesIO(sm.build_receipts_xlsx(s)), rich_text=True).worksheets[0]
+        self.assertIsInstance(ws["B2"].value, CellRichText)
+        self.assertIn("（115）", str(ws["B2"].value))
+        self.assertEqual(ws["B4"].border.left.style, "medium")
+        self.assertEqual(ws["B4"].border.top.style, "medium")
