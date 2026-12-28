@@ -43,7 +43,7 @@ class ActivityTypeTests(unittest.TestCase):
         self.assertIn("activity", pg.PLAN_TYPES)
         self.assertEqual(pg.PLAN_TYPES["training"]["audience_label"], "參訓對象")
         self.assertEqual(pg.PLAN_TYPES["activity"]["audience_label"], "參加對象")
-        self.assertEqual(pg.MODULE_REVISION, 22)
+        self.assertEqual(pg.MODULE_REVISION, 23)
 
     def test_activity_sections_use_activity_wording_and_skip_award(self):
         ctx = _activity(purpose="表彰績優人員", method="（一）績優表揚。\n（二）頒獎。")
@@ -333,14 +333,14 @@ class MultiSourceAndEquipmentTests(unittest.TestCase):
     def test_mixed_source_texts_and_attachments(self):
         ctx = self._mixed()
         fund = pg.fund_text(ctx)
-        self.assertIn("林議員建議縣府補助新臺幣參萬元整", fund)
-        self.assertIn("卑南鄉公所陳代表建議卑南鄉公所補助新臺幣貳萬元整", fund)
+        self.assertIn("臺東縣議會林議員建議縣府補助新臺幣參萬元整", fund)
+        self.assertIn("臺東縣卑南鄉民代表會陳代表建議卑南鄉公所補助新臺幣貳萬元整", fund)
         body = pg.submission_body(ctx)
         self.assertIn("同時向多個機關申請補（捐）助，經費來源計2筆如下", body[1])
-        self.assertIn("（一）本縣林議員建議縣府補助經費新台幣30,000元整。", body)
-        self.assertIn("（二）卑南鄉公所陳代表建議卑南鄉公所補助新台幣20,000元整。", body)
+        self.assertIn("（一）臺東縣議會林議員建議縣府補助經費新台幣30,000元整。", body)
+        self.assertIn("（二）臺東縣卑南鄉民代表會陳代表建議卑南鄉公所補助新台幣20,000元整。", body)
         self.assertIn(pg.MULTI_SOURCE_NOTE, pg.fund_paras(ctx))
-        self.assertEqual(pg.fund_paras(ctx)[1], "（一）林議員建議縣府補助新臺幣參萬元整。")
+        self.assertEqual(pg.fund_paras(ctx)[1], "（一）臺東縣議會林議員建議縣府補助新臺幣參萬元整。")
         self.assertIn(pg.MULTI_SOURCE_NOTE, pg.markdown_preview(ctx))
         self.assertIn("臺東縣議員建議補助活動類案件建議表、115年卑南鄉代表建議補助活動、工程或設備類案件建議表及"
                       "臺東縣消防局訓練安全計畫與檢核表等資料各1份。", next(x for x in body if x.startswith("三、")))
@@ -441,7 +441,7 @@ class SubmissionFormatTests(unittest.TestCase):
         body = pg.submission_body(ctx)
         self.assertTrue(body[0].startswith("一、為"))
         self.assertTrue(body[0].endswith("擬購置救災設備及後勤照護設備，爰提報本需求案。"))
-        self.assertIn("經費合計約新台幣97,423元整，擬由本縣陳議員志峰建議縣府補助經費新台幣97,423元整（詳建議表）。", body[1])
+        self.assertIn("經費合計約新台幣97,423元整，擬由臺東縣議會議員陳志峰建議縣府補助經費新台幣97,423元整（詳建議表）。", body[1])
         self.assertTrue(body[2].startswith("三、檢陳臺東縣消防局辦理「臺東義消分隊115年度購置救災設備及後勤照護設備計畫」、經費概算表"))
         self.assertEqual(body[3], "四、本案辦理完竣相關出力人員依本局「消防專業人員獎懲標準表」規定辦理獎懲作業。")
         self.assertEqual(body[4:7], ["（一）單位主管1名：嘉獎1次。", "（二）承辦人員1名：嘉獎1次。", "（三）協辦人員2名：嘉獎1次。"])

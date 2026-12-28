@@ -26,7 +26,7 @@ from subsidy_check import (
 
 # app.py 用這個數字判斷記憶體裡的模組是不是舊版。Streamlit Cloud 重新部署時
 # 常常只重跑 app.py，sys.modules 仍留著上一版 plan_generator。
-MODULE_REVISION = 22
+MODULE_REVISION = 23
 
 PLAN_TYPES = {
     "training": {
@@ -310,15 +310,55 @@ def source_label_of(src):
     return "議員建議補助款"
 
 
+def _plain_names(text, title):
+    """姓名去掉職稱：「王議員小明、李大華議員」→「王小明、李大華」；空白時用「ＯＯＯ」。"""
+    out = []
+    for part in re.split(r"[、,，;；/\s]+", str(text or "")):
+        part = part.strip()
+        if not part:
+            continue
+        part = re.sub(rf"{title}$", "", part)
+        if len(part) >= 3 and part[1:1 + len(title)] == title:      # 王議員小明 → 王小明
+            part = part[0] + part[1 + len(title):]
+        if part:
+            out.append(part)
+    return "、".join(out) or "ＯＯＯ"
+
+
+def _titled(names, title):
+    """全名寫「議員王小明」；只填姓（王）時寫「王議員」。"""
+    out = []
+    for n in _plain_names(names, title).split("、"):
+        out.append(f"{n}{title}" if len(n) == 1 else f"{title}{n}")
+    return "、".join(out)
+
+
+def councilor_full(names):
+    """議員全銜：臺東縣議會議員王小明、議員李大華（只填姓：臺東縣議會王議員）。"""
+    return f"臺東縣議會{_titled(names, '議員')}"
+
+
+def rep_council_name(town):
+    """公所名稱 → 該鄉鎮市民代表會全銜：成功鎮公所／臺東縣成功鎮公所 → 臺東縣成功鎮民代表會。"""
+    base = re.sub(r"^(臺東縣|台東縣)", "", str(town or "").strip())
+    base = re.sub(r"公所$", "", base) or "ＯＯ鄉"
+    return f"臺東縣{base}民代表會"
+
+
+def rep_full(src):
+    """代表全銜：臺東縣成功鎮民代表會代表陳秋豆。"""
+    return f"{rep_council_name(_township_name(src))}{_titled(src['names'], '代表')}"
+
+
 def source_phrase(src):
-    """計畫書經費段的單筆來源句（含金額）。"""
+    """計畫書經費段的單筆來源句（含金額）。議員、代表寫全銜（臺東縣議會議員○○○、臺東縣○○鎮民代表會代表○○○）。"""
     amount = f"新臺幣{to_cn_amount(src['amount'])}元整"
     if src["kind"] == "rep":
         town = _township_name(src)
-        return f"{town}{format_people(src['names'], '代表')}建議{town}補助{amount}"
+        return f"{rep_full(src)}建議{town}補助{amount}"
     if src["kind"] == "direct":
         return f"{agency_name(src)}補助{amount}"
-    return f"{format_councilors(src['names'])}建議縣府補助{amount}"
+    return f"{councilor_full(src['names'])}建議縣府補助{amount}"
 
 
 def source_who(sources):
@@ -2324,14 +2364,14 @@ def _person_call(names, title):
 
 
 def _source_clause(src):
-    """一筆補助來源：本縣黃議員治維建議縣府補助經費新台幣20,000元整；
-    臺東市公所陳代表孟伸建議臺東市公所補助新台幣30,000元整。"""
+    """一筆補助來源（陳報單）：臺東縣議會議員黃治維建議縣府補助經費新台幣20,000元整；
+    臺東縣臺東市民代表會代表陳孟伸建議臺東市公所補助新台幣30,000元整。"""
     if src["kind"] == "rep":
         town = _township_name(src)
-        return f"{town}{_person_call(src['names'], '代表')}建議{town}補助{_yuan_zheng(src['amount'])}"
+        return f"{rep_full(src)}建議{town}補助{_yuan_zheng(src['amount'])}"
     if src["kind"] == "direct":
         return f"{agency_name(src)}補助經費{_yuan_zheng(src['amount'])}"
-    return f"本縣{_person_call(src['names'], '議員')}建議縣府補助經費{_yuan_zheng(src['amount'])}"
+    return f"{councilor_full(src['names'])}建議縣府補助經費{_yuan_zheng(src['amount'])}"
 
 
 def _filer_self(ctx):

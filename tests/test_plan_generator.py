@@ -470,7 +470,7 @@ class AppLoaderTests(unittest.TestCase):
                 source_label="議員建議補助款",
             )
             self.assertEqual(items[0]["subsidy"], 1000)
-            self.assertEqual(loaded.MODULE_REVISION, 22)
+            self.assertEqual(loaded.MODULE_REVISION, 23)
         finally:
             import importlib
             importlib.reload(live)
@@ -628,3 +628,14 @@ class GuideUnitsTests(unittest.TestCase):
                        {"kind": "代表", "names": "陳孟伸", "township": "臺東市公所", "amount": 5000}])
         text = "\\n".join(p.text for p in _docx.Document(_io.BytesIO(pg.build_docx(c))).paragraphs)
         self.assertIn("指導單位：臺東縣政府、臺東縣議會、臺東市公所。", text)
+
+
+class FullTitleTests(unittest.TestCase):
+    def test_full_titles_in_plan_and_submission(self):
+        c = {"kind": "councilor", "names": "許進榮", "township": "", "amount": 20000}
+        r = {"kind": "rep", "names": "陳秋豆", "township": "臺東縣成功鎮公所", "amount": 20000}
+        self.assertEqual(pg.source_phrase(c), "臺東縣議會議員許進榮建議縣府補助新臺幣貳萬元整")
+        self.assertEqual(pg.source_phrase(r), "臺東縣成功鎮民代表會代表陳秋豆建議臺東縣成功鎮公所補助新臺幣貳萬元整")
+        self.assertTrue(pg._source_clause(r).startswith("臺東縣成功鎮民代表會代表陳秋豆建議"))
+        self.assertEqual(pg.councilor_full("王小明、李議員大華"), "臺東縣議會議員王小明、議員李大華")
+        self.assertEqual(pg.rep_council_name("臺東市公所"), "臺東縣臺東市民代表會")
