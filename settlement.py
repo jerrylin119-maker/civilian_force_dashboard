@@ -13,7 +13,7 @@ from datetime import date
 
 import plan_generator as pg
 
-MODULE_REVISION = 10
+MODULE_REVISION = 11
 SNAPSHOT_LIMIT = 45000          # Google 試算表一格最多 5 萬字，留一點餘裕
 SELF_FUND = "自籌"
 GENERAL_AFFAIRS = "綜合企劃暨安全衛生科"
@@ -334,12 +334,49 @@ def attachment_list(s):
     return out
 
 
+def roc_date_text(text):
+    """核定日期統一寫成「115年12月28日」（月、日補零，例 115年07月15日）：115/12/28、115.12.28、115-12-28、1151228、2026/12/28、
+    115年12月28日（含補零）都可以；看不懂就照原樣。"""
+    import re
+    t = str(text or "").strip().replace("民國", "").replace(" ", "")
+    if not t:
+        return ""
+    m = (re.match(r"^(\d{2,4})[/.\-年](\d{1,2})[/.\-月](\d{1,2})日?$", t)
+         or re.match(r"^(\d{3})(\d{2})(\d{2})$", t) or re.match(r"^(\d{4})(\d{2})(\d{2})$", t))
+    if not m:
+        return str(text).strip()
+    y, mo, d = (int(x) for x in m.groups())
+    if y > 1911:
+        y -= 1911
+    if not (1 <= mo <= 12 and 1 <= d <= 31 and 50 <= y <= 200):
+        return str(text).strip()
+    return f"{y}年{mo:02d}月{d:02d}日"          # 比照陳報單日期寫法（115年07月15日）
+
+
+def doc_no_text(text):
+    """核定文號補齊「第」「號」：府民捐字115000001 → 府民捐字第115000001號。"""
+    import re
+    t = str(text or "").strip()
+    if not t:
+        return ""
+    t = re.sub(r"字(?=\d)", "字第", t)
+    if not t.endswith("號"):
+        t += "號"
+    return t
+
+
+def case_ref_text(text):
+    """案號結尾是數字時補「號」：縣府1150000001 → 縣府1150000001號。"""
+    t = str(text or "").strip()
+    return t + "號" if t and t[-1].isdigit() else t
+
+
 def sections(s):
     approvals = []
     for a in s.approvals:
-        when = a["date"] or "　　年　　月　　日"
-        doc = a["doc_no"] or "　　字第　　　　號"
-        ref = f"（案號：{a['ref']}）" if a["ref"] else ""
+        when = roc_date_text(a["date"]) or "　　年　　月　　日"
+        doc = doc_no_text(a["doc_no"]) or "　　字第　　　　號"
+        ref = f"（案號：{case_ref_text(a['ref'])}）" if a["ref"] else ""
         approvals.append(f"{a['agency']}{when}{doc}函核定，補助經費{pg._yuan_zheng(a['amount'])}{ref}")
     one = "依據" + "及".join(approvals)
     if len(approvals) > 1:

@@ -64,7 +64,7 @@ class SettlementTests(unittest.TestCase):
     def test_submission_text(self):
         text = sm.markdown(self.s)
         self.assertIn("有關本局辦理「大豐義消分隊115年度購置辦公室暨體能訓練相關設備計畫」核銷及成果資料，請察核。", text)
-        self.assertIn("依據臺東縣政府115年07月15日府民捐字第1150156691號函核定，補助經費新台幣100,000元整（案號：115100673）", text)
+        self.assertIn("依據臺東縣政府115年07月15日府民捐字第1150156691號函核定，補助經費新台幣100,000元整（案號：115100673號）", text)
         self.assertIn("合計補助經費新台幣129,600元整", text)
         self.assertIn("採購業已辦理完畢，建請鈞長准予辦理補助款核銷事宜", text)
         self.assertIn("（三）收支清單乙份。", text)
@@ -332,3 +332,28 @@ class TestNoSubjectShareTable(unittest.TestCase):
         att = sm.attachment_list(s)
         self.assertIn("支出機關分攤表乙份。", att)
         self.assertFalse(any("支出科目" in x for x in att))
+
+
+class TestApprovalTextCleanup(unittest.TestCase):
+    def test_dates(self):
+        for raw in ("115/12/28", "115.12.28", "115-12-28", "1151228", "2026/12/28", "20261228",
+                    "115年12月28日", "民國115年12月28日", "115/12/28 "):
+            self.assertEqual(sm.roc_date_text(raw), "115年12月28日", raw)
+        self.assertEqual(sm.roc_date_text("115/7/5"), "115年07月05日")
+        self.assertEqual(sm.roc_date_text("下週"), "下週")
+
+    def test_doc_and_ref(self):
+        self.assertEqual(sm.doc_no_text("府民捐字第115000001"), "府民捐字第115000001號")
+        self.assertEqual(sm.doc_no_text("府民捐字115000001"), "府民捐字第115000001號")
+        self.assertEqual(sm.doc_no_text("府民捐字第115000001號"), "府民捐字第115000001號")
+        self.assertEqual(sm.case_ref_text("縣府1150000001"), "縣府1150000001號")
+        self.assertEqual(sm.case_ref_text("115256260號"), "115256260號")
+
+    def test_submission_first_point(self):
+        import datetime
+        s = sm.settlement_from_ctx(dafeng(), today=datetime.date(2026, 12, 28))
+        s.approvals[0].update(date="115/12/28", doc_no="府民捐字第115000001", ref="縣府1150000001")
+        one = sm.sections(s)[0]
+        text = one if isinstance(one, str) else str(one)
+        self.assertIn("臺東縣政府115年12月28日府民捐字第115000001號函核定", text)
+        self.assertIn("（案號：縣府1150000001號）", text)

@@ -869,8 +869,8 @@ def _settle_package(reg, acct, case):
         ap = st.data_editor(ap, key=f"{key}_ap", num_rows="dynamic", use_container_width=True, hide_index=True,
                             column_config={
                                 "補助機關": st.column_config.TextColumn(help="全銜，例：臺東縣政府、臺東市公所"),
-                                "核定日期": st.column_config.TextColumn(help="例：115年07月15日"),
-                                "核定文號": st.column_config.TextColumn(help="例：府民捐字第1150156691號"),
+                                "核定日期": st.column_config.TextColumn(help="例：115年07月15日（填115/7/15、115.7.15也可以，陳報單會自動改寫）"),
+                                "核定文號": st.column_config.TextColumn(help="例：府民捐字第1150156691號（漏了「第」「號」會自動補上）"),
                                 "核定金額": st.column_config.NumberColumn(min_value=0, step=100, format="%d"),
                                 "案號": st.column_config.TextColumn(help="縣府補助編號等，沒有可留空")})
         approvals = [{"agency": str(r["補助機關"] or "").strip(), "date": str(r["核定日期"] or "").strip(),
