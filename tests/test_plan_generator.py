@@ -470,7 +470,7 @@ class AppLoaderTests(unittest.TestCase):
                 source_label="議員建議補助款",
             )
             self.assertEqual(items[0]["subsidy"], 1000)
-            self.assertEqual(loaded.MODULE_REVISION, 20)
+            self.assertEqual(loaded.MODULE_REVISION, 21)
         finally:
             import importlib
             importlib.reload(live)
@@ -573,3 +573,30 @@ class SettleDeadlineTests(unittest.TestCase):
         ctx.end = ctx.start = date(2026, 12, 5)
         titles = [f.title for f in pg.check_plan(ctx, today=date(2026, 10, 1)) if f.level == pg.WARN]
         self.assertIn("核銷期限受年度限制，比 2 個月短", titles)
+
+
+class SafetyChecklistStepTests(unittest.TestCase):
+    def test_only_training_plans(self):
+        self.assertTrue(pg.needs_safety_checklist(pg.case_context("vehicle_fire", date(2026, 12, 23))))
+        self.assertFalse(pg.needs_safety_checklist(pg.case_context("honor", date(2026, 12, 23))))
+        self.assertFalse(pg.needs_safety_checklist(pg.case_context("equip_rescue", date(2026, 12, 23))))
+
+    def test_training_meet_adds_safety_section_after_lead(self):
+        c = pg.case_context("rope_two_days", date(2026, 12, 23))
+        c.lead_unit = "災害搶救科"
+        units = pg.meet_text(c).split("、")
+        self.assertEqual(units[:3], ["災害搶救科", "民力運用及訓練科", "綜合企劃暨安全衛生科"])
+        c.lead_unit = "民力運用及訓練科"
+        self.assertEqual(pg.meet_text(c).split("、").count("民力運用及訓練科"), 1)
+        c.lead_unit = "關山大隊"
+        self.assertEqual(pg.meet_text(c).split("、")[:2], ["關山大隊", "民力運用及訓練科"])
+
+    def test_activity_meet_unchanged(self):
+        c = pg.case_context("honor", date(2026, 12, 23))
+        c.lead_unit = "災害搶救科"
+        self.assertNotIn("民力運用及訓練科", pg.meet_text(c))
+
+    def test_platform_url_matches_portal(self):
+        import new_systems
+        urls = [x.get("entry_url") for x in new_systems.NEW_SYSTEMS if x.get("key") == "training_safety"]
+        self.assertEqual(urls, [pg.SAFETY_PLATFORM_URL])

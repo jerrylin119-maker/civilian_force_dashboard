@@ -59,7 +59,7 @@ if getattr(case_registry, "MODULE_REVISION", 0) != _CASE_MODULES_REVISION:
 
 # 與上面同一個原因：重新部署後 sys.modules 裡的 plan_generator 可能還是舊版，
 # normalize_items 沒有 subsidy 參數，計畫書產生器一載入就 TypeError。
-_PLAN_GENERATOR_REVISION = 20
+_PLAN_GENERATOR_REVISION = 21
 
 
 def load_plan_generator():
@@ -1998,6 +1998,12 @@ def _render_plan_generator_inner():
                            mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
                            use_container_width=True)
     st.caption("草稿依固定範本產生，送審前請承辦人逐項確認內容、數字與核章；檢查結果僅供提醒，最終以縣府及局內審查為準。")
+
+    if pg.needs_safety_checklist(ctx):
+        st.markdown("---")
+        st.warning("🦺 **職安提醒：** 訓練類計畫須檢附「訓練安全計畫與檢核表」。請到**訓練安全管理平台**填報，"
+                   "由平台產出檢核表，核章後與計畫書、陳報單一起陳送。陳報單已加會民力運用及訓練科（職安業務主辦科室）。")
+        st.link_button("前往訓練安全管理平台（開新視窗）", pg.SAFETY_PLATFORM_URL)
 
 
 def _load_generator_manual():

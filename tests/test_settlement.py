@@ -211,3 +211,25 @@ class TestReceiptLayout(unittest.TestCase):
         self.assertIn("（115）", str(ws["B2"].value))
         self.assertEqual(ws["B4"].border.left.style, "medium")
         self.assertEqual(ws["B4"].border.top.style, "medium")
+
+
+class TestSettlementMeet(unittest.TestCase):
+    def test_training_adds_safety_section(self):
+        import datetime
+        c = pg.case_context("rope_two_days", TODAY)
+        c.lead_unit = "災害搶救科"
+        s = sm.settlement_from_ctx(c, today=datetime.date(2026, 8, 18))
+        self.assertEqual(sm.meet_units(s)[:3], ["災害搶救科", "民力運用及訓練科", "綜合企劃暨安全衛生科"])
+        self.assertEqual(sm.meet_units(s)[-1], "會計室")
+
+    def test_lead_is_safety_section_not_repeated(self):
+        import datetime
+        c = pg.case_context("rope_two_days", TODAY)
+        c.lead_unit = "民力運用及訓練科"
+        s = sm.settlement_from_ctx(c, today=datetime.date(2026, 8, 18))
+        self.assertEqual(sm.meet_units(s).count("民力運用及訓練科"), 1)
+
+    def test_equipment_unchanged(self):
+        import datetime
+        s = sm.settlement_from_ctx(dafeng(), today=datetime.date(2026, 8, 18))
+        self.assertNotIn("民力運用及訓練科", sm.meet_units(s)[1:])

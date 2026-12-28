@@ -43,7 +43,7 @@ class ActivityTypeTests(unittest.TestCase):
         self.assertIn("activity", pg.PLAN_TYPES)
         self.assertEqual(pg.PLAN_TYPES["training"]["audience_label"], "參訓對象")
         self.assertEqual(pg.PLAN_TYPES["activity"]["audience_label"], "參加對象")
-        self.assertEqual(pg.MODULE_REVISION, 20)
+        self.assertEqual(pg.MODULE_REVISION, 21)
 
     def test_activity_sections_use_activity_wording_and_skip_award(self):
         ctx = _activity(purpose="表彰績優人員", method="（一）績優表揚。\n（二）頒獎。")
@@ -302,7 +302,7 @@ class HistoricalCaseTests(unittest.TestCase):
         self.assertIn("課程表、人員名冊、臺東縣議員建議補助活動類案件建議表及臺東縣消防局訓練安全計畫與檢核表等資料各1份。",
                       body[2])
         self.assertIn("於" + ctx.date_text, body[0])
-        self.assertEqual(pg.meet_text(ctx), "緊急救護科、綜合企劃暨安全衛生科、會計室")   # REHAB及BLS救護訓練 → 救護科主辦
+        self.assertEqual(pg.meet_text(ctx), "緊急救護科、民力運用及訓練科、綜合企劃暨安全衛生科、會計室")   # 救護科主辦，訓練類加會民力科（職安）
 
 
 class MultiSourceAndEquipmentTests(unittest.TestCase):

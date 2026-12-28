@@ -13,7 +13,7 @@ from datetime import date
 
 import plan_generator as pg
 
-MODULE_REVISION = 4
+MODULE_REVISION = 5
 SNAPSHOT_LIMIT = 45000          # Google 試算表一格最多 5 萬字，留一點餘裕
 SELF_FUND = "自籌"
 GENERAL_AFFAIRS = "綜合企劃暨安全衛生科"
@@ -318,7 +318,9 @@ def sections(s):
 
 
 def meet_units(s):
-    units = [u for u in (s.lead, GENERAL_AFFAIRS, "會計室") if u]
+    """核銷陳報單敬會：主辦單位、（訓練類加民力運用及訓練科：訓後職安資料送該科檢閱）、綜合企劃暨安全衛生科、會計室。"""
+    safety = pg.SAFETY_SECTION if s.plan_type == "training" else ""
+    units = [u for u in (s.lead, safety, GENERAL_AFFAIRS, "會計室") if u]
     return list(dict.fromkeys(units))
 
 

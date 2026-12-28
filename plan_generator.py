@@ -26,7 +26,7 @@ from subsidy_check import (
 
 # app.py 用這個數字判斷記憶體裡的模組是不是舊版。Streamlit Cloud 重新部署時
 # 常常只重跑 app.py，sys.modules 仍留著上一版 plan_generator。
-MODULE_REVISION = 20
+MODULE_REVISION = 21
 
 PLAN_TYPES = {
     "training": {
@@ -2207,9 +2207,12 @@ def award_text(ctx):
 def default_meet(ctx):
     """敬會單位的預設值（可在畫面修改）。第一個是主辦單位（負責審查及發文），
     綜合企劃暨安全衛生科與會計室不論設備類或活動類都固定加會：
-    主辦單位（科室或○○大隊）、綜合企劃暨安全衛生科、（有獎懲加人事室）、（超過 15 萬元加政風室）、會計室。"""
+    主辦單位（科室或○○大隊）、（訓練類加民力運用及訓練科：職安業務主辦科室）、綜合企劃暨安全衛生科、
+    （有獎懲加人事室）、（超過 15 萬元加政風室）、會計室。"""
     lead = lead_unit(ctx)
-    units = [lead_display(lead) or "民力運用及訓練科"]
+    units = [lead_display(lead) or SAFETY_SECTION]
+    if needs_safety_checklist(ctx) and SAFETY_SECTION not in units:
+        units.append(SAFETY_SECTION)          # 訓練安全計畫與檢核表由民力運用及訓練科主管
     if GENERAL_AFFAIRS not in units:
         units.append(GENERAL_AFFAIRS)
     if award_breakdown(ctx):
@@ -3137,3 +3140,13 @@ def build_suggestion_form_docx(ctx):
     buf = io.BytesIO()
     doc.save(buf)
     return buf.getvalue()
+
+
+# ---- 職安：訓練類計畫申請時提醒到「訓練安全管理平台」填報（檢核表由平台產出），陳報單加會民力運用及訓練科
+SAFETY_SECTION = "民力運用及訓練科"
+SAFETY_PLATFORM_URL = ("https://script.google.com/a/macros/eoc.ttfd.gov.tw/s/AKfycbzK0YPuOjrIbT0zF2SG2lOy2qKiEpdJQSeNQIoMR0bzpQoc2vJkMLhmJILJLQPCiie-ig/exec")
+
+
+def needs_safety_checklist(ctx):
+    """訓練類計畫要附「訓練安全計畫與檢核表」。"""
+    return ctx.plan_type == "training"
