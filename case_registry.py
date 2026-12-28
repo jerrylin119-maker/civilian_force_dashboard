@@ -1557,3 +1557,89 @@ def _snapshot(ctx):
         return settlement.snapshot_from_ctx(ctx)
     except Exception:
         return ""
+
+
+# ---------------------------------------------------------------- 統計
+STAT_STAGES = ("初審階段", "複審階段", "待補捐單位核准", "已核准、分隊執行中", "核銷階段", "已結案", "未獲補助")
+STAT_SOURCES = ("議員", "代表", "縣府", "議會", "公所")
+
+
+def case_year(case):
+    """案件所屬年度：取案號開頭（例：116-台-0001 → 116）；沒有案號時看計畫名稱的「○○○年度」。"""
+    m = CASE_NO_RE.match(_clean(case.case_no))
+    if m:
+        return int(m.group(1))
+    m = re.search(r"(\d{3})年度", _clean(case["plan_name"]))
+    return int(m.group(1)) if m else 0
+
+
+def stat_stage(case):
+    """把細的案件狀態歸成 7 個統計階段。"""
+    s = case.status
+    if s == "已結案":
+        return "已結案"
+    if s == NOT_GRANTED:
+        return "未獲補助"
+    if s.startswith("核銷") or s == SETTLE_WAITING:
+        return "核銷階段"
+    if s in (APPROVED, EXECUTING):
+        return "已核准、分隊執行中"
+    if s in (SENT_TO_COUNTY, APPROVE_REVIEWING):
+        return "待補捐單位核准"
+    if "複審" in s or "收件" in s:
+        return "初審階段" if s == SECOND_RETURNED_STATUS else "複審階段"
+    return "初審階段"         # 待大隊初審、退回分隊修正
+
+
+def stat_sources(case):
+    """補助來源歸類（一案可有多個來源）：議員、代表（建議款）；縣府、議會、公所（直接補助）。
+    「補助款來源」欄寫議員／縣府／議會／公所；公所底下有代表建議的，由來源細項的「代表」字樣分出來。"""
+    kind = _clean(case["source_kind"])
+    detail = _clean(case["source_detail"])
+    found = [k for k in ("議員", "代表", "縣府", "議會", "公所") if k in kind]
+    if not found:
+        found = [k for k in ("議員", "代表", "縣府", "議會", "公所") if k in detail]
+    if "公所" in found and "代表" in detail:
+        if "代表" not in found:
+            found.insert(found.index("公所"), "代表")
+        if "公所" not in detail:
+            found.remove("公所")      # 只有代表建議款，沒有公所直接補助
+    return found or ["其他"]
+
+
+def case_stats(cases, year=None):
+    """統計：依年度篩選後，算總計、依大隊、依補助來源、依階段的件數與金額（申請、核准、核銷）。"""
+    rows = [c for c in cases if year is None or case_year(c) == year]
+
+    def money(c):
+        return to_int(c["applied"]), to_int(c["approve_amount"]), to_int(c["settle_amount"])
+
+    def add(bucket, key, c):
+        b = bucket.setdefault(key, {"件數": 0, "申請金額": 0, "核准金額": 0, "核銷金額": 0, "已結案": 0})
+        a, ap, st = money(c)
+        b["件數"] += 1
+        b["申請金額"] += a
+        b["核准金額"] += ap
+        b["核銷金額"] += st
+        b["已結案"] += 1 if c.status == "已結案" else 0
+
+    total, by_bn, by_src, by_stage = {}, {}, {}, {}
+    for c in rows:
+        add(total, "合計", c)
+        add(by_bn, _clean(c["battalion"]) or "（未填）", c)
+        for s in stat_sources(c):
+            add(by_src, s, c)
+        add(by_stage, stat_stage(c), c)
+    order_bn = [b for b in BATTALIONS if b in by_bn] + [b for b in by_bn if b not in BATTALIONS]
+    order_src = [s for s in STAT_SOURCES + ("其他",) if s in by_src]
+    return {
+        "total": total.get("合計", {"件數": 0, "申請金額": 0, "核准金額": 0, "核銷金額": 0, "已結案": 0}),
+        "by_battalion": [(b, by_bn[b]) for b in order_bn],
+        "by_source": [(s, by_src[s]) for s in order_src],
+        "by_stage": [(s, by_stage.get(s, {"件數": 0, "申請金額": 0, "核准金額": 0, "核銷金額": 0, "已結案": 0}))
+                     for s in STAT_STAGES],
+    }
+
+
+def stat_years(cases):
+    return sorted({y for y in (case_year(c) for c in cases) if y}, reverse=True)

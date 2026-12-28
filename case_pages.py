@@ -295,6 +295,44 @@ def _page_list(reg, acct):
                  use_container_width=True, hide_index=True)
 
 
+def _page_stats(reg, acct):
+    """年度統計：件數與申請、核准、核銷金額，依大隊、補助來源、階段分列。範圍與案件總表相同（看得到的案件）。"""
+    cases = _visible(reg, acct)
+    years = cr.stat_years(cases)
+    if not years:
+        st.info("目前沒有案件可以統計。")
+        return
+    year = st.selectbox("年度（依案號開頭，例：116-台-0001 是 116 年度）", years,
+                        format_func=lambda y: f"{y} 年度", key="case_stats_year")
+    s = cr.case_stats(cases, year)
+    t = s["total"]
+    m = st.columns(5)
+    m[0].metric("案件數", t["件數"])
+    m[1].metric("已結案", t["已結案"])
+    m[2].metric("申請金額", f"{t['申請金額']:,}")
+    m[3].metric("核准金額", f"{t['核准金額']:,}")
+    m[4].metric("核銷金額", f"{t['核銷金額']:,}")
+    if acct.role in (cr.ROLE_UNIT, cr.ROLE_BATTALION) and not acct.is_admin:
+        st.caption("範圍：您看得到的案件（與案件總表相同）。")
+
+    def table(pairs, first):
+        df = pd.DataFrame([{first: k, **v} for k, v in pairs])
+        fmt = {c: "{:,}" for c in ("申請金額", "核准金額", "核銷金額")}
+        return df.style.format(fmt) if not df.empty else df
+
+    st.markdown("##### 各階段件數")
+    st.dataframe(table([(k, {"件數": v["件數"], "申請金額": v["申請金額"]}) for k, v in s["by_stage"]], "階段"),
+                 use_container_width=True, hide_index=True)
+    st.caption("初審階段含待大隊初審、退回分隊修正、複審退回大隊；複審階段含待收件、複審中；"
+               "核銷階段含待大隊核銷初審、核銷退回、核銷複審中、核銷辦理中。")
+    st.markdown("##### 依大隊")
+    st.dataframe(table(s["by_battalion"], "大隊"), use_container_width=True, hide_index=True)
+    st.markdown("##### 依補助來源")
+    st.dataframe(table(s["by_source"], "補助來源"), use_container_width=True, hide_index=True)
+    st.caption("一個案件有多個補助來源時，各來源都會算一次，所以這張表的合計會大於總件數。"
+               "公所、縣府、議會指直接補助；議員、代表指建議補助款。")
+
+
 def _page_new(reg, acct, pg):
     hand = st.session_state.get("case_handoff")
     ver = st.session_state.get("case_form_ver", 0)
@@ -1331,7 +1369,7 @@ def render_case_registry_page(pg=None):
         _team_view(reg, book, acct)
         return
 
-    pages = ["📋 案件總表"]
+    pages = ["📋 案件總表", "📊 統計"]
     if acct.role in (cr.ROLE_UNIT, cr.ROLE_BATTALION):
         pages.append("➕ 登錄新案件")
     pages.append("✍️ 處理案件")
@@ -1350,6 +1388,8 @@ def render_case_registry_page(pg=None):
         _page_new(reg, acct, pg)
     elif nav == "✍️ 處理案件":
         _page_handle(reg, acct)
+    elif nav == "📊 統計":
+        _page_stats(reg, acct)
     elif nav == "🧾 異動紀錄":
         _page_log(reg, acct)
     elif nav == "💡 建議修正":

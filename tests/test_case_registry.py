@@ -938,3 +938,39 @@ class PlanYearNumberingTests(unittest.TestCase):
         self.assertTrue(a.startswith("115-") and a.endswith("-0001"), a)
         self.assertEqual(b.split("-")[0] + b[-5:], "116-0001")
         self.assertEqual(c.split("-")[0] + c[-5:], "116-0002")
+
+
+class CaseStatsTests(unittest.TestCase):
+    def _case(self, no, **v):
+        base = {"case_no": no, "battalion": "成功大隊", "plan_name": "x", "applied": "20000",
+                "source_kind": "議員", "source_detail": "古志成議員"}
+        base.update(v)
+        return cr.Case(row_no=3, values=base)
+
+    def test_year_source_stage_and_money(self):
+        cases = [
+            self._case("115-成-0001", settle_status="已函發", approve_status=cr.APPROVED,
+                       approve_amount="20000", settle_amount="19800"),
+            self._case("116-成-0001"),
+            self._case("116-關-0001", battalion="關山大隊", source_kind="公所", source_detail="陳代表孟伸",
+                       approve_status=cr.SENT_TO_COUNTY, applied="10000"),
+            self._case("116-成-0002", source_kind="議員、縣府", source_detail="古志成議員、臺東縣政府",
+                       approve_status=cr.APPROVED, letter_back="已回寄", approve_amount="30000", applied="30000"),
+        ]
+        self.assertEqual(cr.stat_years(cases), [116, 115])
+        s = cr.case_stats(cases, 116)
+        self.assertEqual(s["total"]["件數"], 3)
+        self.assertEqual(s["total"]["申請金額"], 60000)
+        self.assertEqual(s["total"]["核准金額"], 30000)
+        self.assertEqual(dict(s["by_battalion"])["關山大隊"]["件數"], 1)
+        src = dict(s["by_source"])
+        self.assertEqual(src["議員"]["件數"], 2)
+        self.assertEqual(src["代表"]["件數"], 1)
+        self.assertEqual(src["縣府"]["件數"], 1)
+        self.assertNotIn("公所", src)
+        stage = dict(s["by_stage"])
+        self.assertEqual(stage["初審階段"]["件數"], 1)
+        self.assertEqual(stage["待補捐單位核准"]["件數"], 1)
+        self.assertEqual(stage["已核准、分隊執行中"]["件數"], 1)
+        old = cr.case_stats(cases, 115)
+        self.assertEqual((old["total"]["已結案"], old["total"]["核銷金額"]), (1, 19800))
