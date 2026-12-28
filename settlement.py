@@ -13,7 +13,7 @@ from datetime import date
 
 import plan_generator as pg
 
-MODULE_REVISION = 8
+MODULE_REVISION = 9
 SNAPSHOT_LIMIT = 45000          # Google 試算表一格最多 5 萬字，留一點餘裕
 SELF_FUND = "自籌"
 GENERAL_AFFAIRS = "綜合企劃暨安全衛生科"
@@ -224,7 +224,16 @@ def settlement_from_ctx(ctx, case=None, today=None):
     groups = payer_groups(ctx)
     approvals = order_approvals([{"agency": a, "date": "", "doc_no": "", "amount": amt, "ref": ""}
                                  for a, amt in groups.items()])
-    if case is not None and len(approvals) == 1:
+    import case_registry as cr
+    per = cr.parse_agency_approvals(case["approve_no"]) if case is not None else {}
+    if per:                                    # ④ 各機關分開填的核准案號、金額
+        for a in approvals:
+            got = per.get(a["agency"])
+            if got:
+                a["ref"] = got["no"]
+                if got["amount"]:
+                    a["amount"] = got["amount"]
+    elif case is not None and len(approvals) == 1:
         approvals[0]["ref"] = str(case["approve_no"] or "").strip()
         amt = _num(case["approve_amount"])
         if amt:

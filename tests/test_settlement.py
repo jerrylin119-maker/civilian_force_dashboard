@@ -309,3 +309,16 @@ class TestReceiptMatchesOriginal(unittest.TestCase):
         self.assertEqual(ws["F3"].value, 116)
         ledger = openpyxl.load_workbook(io.BytesIO(sm.build_county_ledger_xlsx(s))).active
         self.assertEqual(ledger["B5"].value, 116)
+
+
+class TestSettlementPrefillPerAgency(unittest.TestCase):
+    def test_refs_and_amounts_come_from_reply(self):
+        import datetime
+        text = cr.format_agency_approvals([
+            {"agency": "臺東縣政府", "status": cr.APPROVED, "no": "116001001", "amount": 90000},
+            {"agency": "臺東市公所", "status": cr.APPROVED, "no": "東市1150001", "amount": 29600}])
+        case = cr.Case(row_no=3, values={"approve_no": text, "approve_amount": "119600"})
+        s = sm.settlement_from_ctx(dafeng(), case, today=datetime.date(2026, 12, 28))
+        got = {a["agency"]: (a["ref"], a["amount"]) for a in s.approvals}
+        self.assertEqual(got["臺東縣政府"], ("116001001", 90000))
+        self.assertEqual(got["臺東市公所"], ("東市1150001", 29600))

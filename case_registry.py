@@ -50,7 +50,7 @@ MANUAL_EXTRA_CHECKS = (
 # 改了案件登錄相關程式（本檔、case_accounts、case_pages、subsidy_sso、suggestions）就把這個數字加 1，
 # 並同步改 app.py 的 _CASE_MODULES_REVISION：Streamlit 重新部署後只重跑 app.py，
 # 已載入記憶體的這些模組可能還是舊版，數字對不上時 app.py 會強制重新載入。
-MODULE_REVISION = 21
+MODULE_REVISION = 22
 
 ROLE_UNIT = "unit"            # 分隊承辦人
 ROLE_BATTALION = "battalion"  # 大隊
@@ -1253,9 +1253,18 @@ class CaseRegistry:
             clean["approve_status"] = _coerce_progress(
                 clean["approve_status"], case["approve_status"], APPROVE_STATUS_CHOICES,
                 normalize_approve_status, "核准進度")
+        if "approve_no" in clean:
+            bad = [a for a, v in parse_agency_approvals(clean["approve_no"]).items()
+                   if v["letter"] and v["status"] != APPROVED]
+            if bad:
+                raise RegistryError("「" + "、".join(bad) + "」還沒選「補捐單位已核准」，不能登記核准函已轉交分隊")
         if "letter_back" in clean:
             clean["letter_back"] = normalize_letter_back(clean["letter_back"])
             if clean["letter_back"] == LETTER_BACK_DONE:
+                per = parse_agency_approvals(clean.get("approve_no", case["approve_no"]))
+                waiting = [a for a, v in per.items() if v["status"] not in (APPROVED, NOT_GRANTED)]
+                if waiting:
+                    raise RegistryError("還有機關尚未核准（" + "、".join(waiting) + "），核准函要等各機關都有結果再選「已回寄」")
                 approve_now = clean.get("approve_status", normalize_approve_status(case["approve_status"]))
                 if approve_now == NOT_GRANTED:
                     raise RegistryError("核准進度是「未獲補助」，不能選核准函「已回寄」")
@@ -1685,4 +1694,89 @@ def next_step(case):
     }.get(st)
     if what is None:
         what = "⑥ 核銷複審（" + st.replace("核銷：", "核銷") + "）" if st.startswith("核銷：") else st
+    prog = agency_progress(case) if role == ROLE_SECTION or (role == ROLE_BATTALION and st in (SENT_TO_COUNTY, APPROVE_REVIEWING, APPROVED)) else None
+    if prog and prog[1]:
+        what = (f"④ 等其餘補捐單位核准，收到核准函就登記並轉交分隊（尚待：{'、'.join(prog[1])}"
+                + (f"；已轉交：{'、'.join(prog[0])}" if prog[0] else "") + "）")
     return role, name, what
+
+
+# ---------------------------------------------------------------- 多個補捐來源：④ 各機關分開填核准進度
+# 各補捐單位核准有先後：科室每收到一份核准函就登記並轉交分隊（核准函由分隊保管）；
+# 等所有補捐來源都有結果（核准或不核准），而且核准的都已轉交，案件才交回分隊辦理計畫、送核銷。
+# 各機關的進度、案號、核准金額、核准函是否轉交寫在「核准案號」欄，一個機關一行：
+#   臺東縣政府：補捐單位已核准，案號116001001，核准20,000元，核准函已轉交分隊
+# 「補助單位核准進度」欄存整體進度，「核准金額」欄存核准金額合計，「核准函是否回寄」欄全部轉交才記「已回寄」。
+_AGENCY_LINE_RE = re.compile(r"^\s*(?P<agency>[^：:]+)[：:]\s*(?P<status>[^，,]*)"
+                             r"(?:[，,]\s*案號(?P<no>[^，,]*))?(?:[，,]\s*核准(?P<amount>[\d,]+)元)?"
+                             r"(?:[，,]\s*(?P<letter>核准函已轉交分隊))?\s*$")
+LETTER_HANDED = "核准函已轉交分隊"
+_APPROVE_ORDER = ("", SENT_TO_COUNTY, APPROVE_REVIEWING, APPROVED)
+
+
+def format_agency_approvals(rows):
+    """[{agency, status, no, amount}] → 寫進「核准案號」欄的文字。"""
+    lines = []
+    for r in rows:
+        status = normalize_approve_status(r.get("status")) or "尚未填寫"
+        text = f"{_clean(r.get('agency'))}：{status}"
+        if _clean(r.get("no")):
+            text += f"，案號{_clean(r.get('no'))}"
+        if to_int(r.get("amount")):
+            text += f"，核准{to_int(r.get('amount')):,}元"
+        if r.get("letter"):
+            text += f"，{LETTER_HANDED}"
+        lines.append(text)
+    return "\n".join(lines)
+
+
+def parse_agency_approvals(text):
+    """「核准案號」欄若是各機關分行的格式，讀回 {機關: {status, no, amount}}；不是就回傳空 dict。"""
+    out = {}
+    lines = [x for x in _clean(text).splitlines() if x.strip()]
+    for line in lines:
+        m = _AGENCY_LINE_RE.match(line)
+        if not m:
+            return {}
+        status = _clean(m.group("status"))
+        out[_clean(m.group("agency"))] = {
+            "status": "" if status == "尚未填寫" else normalize_approve_status(status),
+            "no": _clean(m.group("no")),
+            "amount": to_int((m.group("amount") or "").replace(",", "")),
+            "letter": bool(m.group("letter")),
+        }
+    return out
+
+
+def agencies_letter_back(rows):
+    """各機關都有結果、核准的核准函都已轉交分隊 → 「已回寄」（案件交回分隊）；有轉交但還沒齊 → 「尚未回寄」。"""
+    if not rows:
+        return ""
+    done = all(normalize_approve_status(r.get("status")) in (APPROVED, NOT_GRANTED) for r in rows) and \
+        all(r.get("letter") for r in rows if normalize_approve_status(r.get("status")) == APPROVED)
+    if done and any(normalize_approve_status(r.get("status")) == APPROVED for r in rows):
+        return LETTER_BACK_DONE
+    return "尚未回寄" if any(r.get("letter") for r in rows) else ""
+
+
+def agency_progress(case):
+    """多來源案件的核准函進度：(已轉交的機關清單, 還在等的機關清單)；不是多來源回傳 None。"""
+    per = parse_agency_approvals(case["approve_no"])
+    if len(per) < 2:
+        return None
+    handed = [a for a, v in per.items() if v["letter"]]
+    waiting = [a for a, v in per.items()
+               if v["status"] != NOT_GRANTED and not (v["status"] == APPROVED and v["letter"])]
+    return handed, waiting
+
+
+def overall_approve_status(statuses):
+    """各機關進度 → 整體進度：全部未獲補助＝未獲補助；其餘取進度最慢的機關（未獲補助的機關不算）。"""
+    sts = [normalize_approve_status(s) for s in statuses]
+    if not sts:
+        return ""
+    live = [s for s in sts if s != NOT_GRANTED]
+    if not live:
+        return NOT_GRANTED
+    rank = {s: i for i, s in enumerate(_APPROVE_ORDER)}
+    return min(live, key=lambda s: rank.get(s, 0))

@@ -430,9 +430,14 @@ def _stage_form(reg, acct, case, stage, expanded):
             st.caption(f"本案只有公所補捐，由{case['section_dept']}主辦（初審、複審、發文），這個階段由大隊辦理。")
         if acct.is_admin and (cr.stage_is_locked(case, stage) or (stage == "first_review" and acct.role != cr.ROLE_BATTALION)):
             st.caption("您正在以民力訓練科權限修改。儲存後會記入異動紀錄，來源為「管理者覆核」。只改這個階段，不會自動清掉後面已填的欄位。")
+        agencies = _case_agencies(reg, case) if stage == "reply" else []
+        multi = len(agencies) >= 2
         with st.form(f"stage_{stage}_{case.case_no}"):
             vals = {}
             review_checked = None
+            per_agency = []
+            if multi:
+                per_agency = _agency_reply_inputs(case, agencies)
             if stage == "first_review":
                 manual = not reg.submitted_by_generator(case.case_no)
                 detail = reg.submission_detail(case.case_no) or {}
@@ -448,6 +453,8 @@ def _stage_form(reg, acct, case, stage, expanded):
                 st.caption("要選「通過」，上面每一項都要勾。沒勾的請改選「退回分隊修正」並寫原因。")
             for key, label, kind, opts in widgets:
                 cur = case[key]
+                if multi and key in ("approve_status", "approve_no", "approve_amount", "letter_back"):
+                    continue                    # 多個補捐來源：上面已分機關填寫（核准函逐一轉交）
                 if kind == "letter":
                     opts = list(cr.LETTER_BACK_CHOICES)
                     start = cr.normalize_letter_back(cur)
@@ -476,6 +483,12 @@ def _stage_form(reg, acct, case, stage, expanded):
         if go:
             if review_checked is not None:
                 vals["review_checks"] = review_checked
+            if multi:
+                vals["approve_status"] = cr.overall_approve_status([r["status"] for r in per_agency])
+                vals["approve_no"] = cr.format_agency_approvals(per_agency)
+                total = sum(cr.to_int(r["amount"]) for r in per_agency)
+                vals["approve_amount"] = str(total) if total else ""
+                vals["letter_back"] = cr.agencies_letter_back(per_agency)
             try:
                 diff = reg.update_stage(acct, case.case_no, stage, vals)
             except cr.RegistryError as exc:
@@ -487,6 +500,50 @@ def _stage_form(reg, acct, case, stage, expanded):
             invalidate_cases(reg)
             st.session_state["case_flash"] = "已儲存。" if diff else "沒有變更。"
             st.rerun()
+
+
+def _case_agencies(reg, case):
+    """這件案子的補捐機關（依縣政府、縣議會、各鄉鎮市公所排序）與各自申請金額。"""
+    import settlement as sm
+    try:
+        detail = reg.submission_detail(case.case_no) or {}
+    except Exception:
+        detail = {}
+    amounts = {}
+    ctx = sm.ctx_from_snapshot(detail.get("snapshot"))
+    if ctx is not None:
+        for src in ctx.sources:
+            payer = _pg().source_payer(src)
+            amounts[payer] = amounts.get(payer, 0) + int(round(src.get("amount") or 0))
+    for agency in cr.parse_agency_approvals(case["approve_no"]):
+        amounts.setdefault(agency, 0)
+    return [(a, amounts[a]) for a in sm.order_agencies(amounts)]
+
+
+def _agency_reply_inputs(case, agencies):
+    """④ 多個補捐來源時，每個機關分開填核准進度、案號、核准金額。"""
+    saved = cr.parse_agency_approvals(case["approve_no"])
+    legacy_status = cr.normalize_approve_status(case["approve_status"]) if not saved else ""
+    st.markdown(f"**本案有 {len(agencies)} 個補捐來源，請依各機關分別填寫：**")
+    rows = []
+    for i, (agency, applied) in enumerate(agencies):
+        cur = saved.get(agency, {})
+        with st.container(border=True):
+            st.markdown(f"**{i + 1}. {agency}**" + (f"（申請 {applied:,} 元）" if applied else ""))
+            c1, c2, c3, c4 = st.columns([2, 2, 1.4, 1.6])
+            opts = list(cr.APPROVE_STATUS_CHOICES)
+            start = cur.get("status", legacy_status)
+            status = c1.selectbox("核准進度", opts, index=opts.index(start) if start in opts else 0,
+                                  format_func=lambda v: v or "（尚未填寫）", key=f"ag_st_{case.case_no}_{i}")
+            no = c2.text_input("核准案號（或公文文號）", value=cur.get("no", ""), key=f"ag_no_{case.case_no}_{i}")
+            amount = c3.number_input("核准金額", min_value=0, step=100, value=int(cur.get("amount") or 0),
+                                     key=f"ag_amt_{case.case_no}_{i}")
+            letter = c4.checkbox("核准函已轉交分隊", value=bool(cur.get("letter")), key=f"ag_lt_{case.case_no}_{i}",
+                                 help="收到這個機關的核准函後直接轉交分隊保管，並勾選這裡")
+        rows.append({"agency": agency, "status": status, "no": no, "amount": amount, "letter": letter})
+    st.caption("各補捐單位核准有先後：收到哪個機關的核准函，就選「補捐單位已核准」、填案號金額、勾「核准函已轉交分隊」後儲存。"
+               "所有補捐來源都有結果（核准或未獲補助），而且核准函都已轉交，案件才會交回分隊辦理計畫、製作核銷資料。")
+    return rows
 
 
 def _show_team_status(reg, case):
@@ -743,6 +800,10 @@ def _page_handle(reg, acct):
             st.info("已送核銷，等大隊核銷初審。")
         elif cr.pending_for(case) == cr.ROLE_UNIT:
             _resubmit_form(reg, acct, case)
+        elif (prog := cr.agency_progress(case)) and prog[1]:
+            got = "、".join(prog[0]) if prog[0] else "尚無"
+            st.info(f"📨 已收到核准函：{got}；尚待：{'、'.join(prog[1])}。"
+                    "請先妥善保管已收到的核准函，等所有補捐來源都確認後，案件會交回分隊辦理計畫並製作核銷資料。")
         else:
             st.info("這件案子目前不需要分隊處理。")
         return

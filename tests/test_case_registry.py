@@ -1034,3 +1034,87 @@ class NextStepTests(unittest.TestCase):
         self.assertIn("⑥", cr.next_step(reg.get(no))[2])
         reg.update_stage(sec, no, "settle_second", {"settle_status": "已函發"})
         self.assertEqual(cr.next_step(reg.get(no)), (None, "", "本案已結案（核銷已函發）"))
+
+
+class MultiAgencyReplyTests(unittest.TestCase):
+    def setUp(self):
+        self.reg = cr.CaseRegistry(cr.MemoryStore(), today=date(2026, 12, 28))
+        self.unit = acct(cr.ROLE_UNIT, unit="泰源分隊")
+        self.bn = acct(cr.ROLE_BATTALION, "bn", display="邱")
+        self.sec = acct(cr.ROLE_SECTION, "搶救", battalion="", unit="災害搶救科")
+        self.no = self.reg.submit(self.unit, sample(unit="泰源分隊", section_dept="災害搶救科",
+                                                    source_kind="議員、公所", source_detail="許進榮議員、陳秋豆代表"))
+        self.reg.update_stage(self.bn, self.no, "first_review", _passed_review())
+        self.reg.update_stage(self.sec, self.no, "second_review", {"received": True, "apply_doc_no": "1"})
+
+    def _save(self, rows, letter=""):
+        vals = {"approve_status": cr.overall_approve_status([r["status"] for r in rows]),
+                "approve_no": cr.format_agency_approvals(rows),
+                "approve_amount": str(sum(r["amount"] for r in rows)), "letter_back": letter}
+        self.reg.update_stage(self.sec, self.no, "reply", vals)
+
+    def test_partial_then_full_approval(self):
+        rows = [{"agency": "臺東縣政府", "status": cr.APPROVED, "no": "116001001", "amount": 20000},
+                {"agency": "臺東縣成功鎮公所", "status": cr.APPROVE_REVIEWING, "no": "", "amount": 0}]
+        self._save(rows)
+        c = self.reg.get(self.no)
+        self.assertEqual(c.status, cr.APPROVE_REVIEWING)
+        self.assertEqual(cr.parse_agency_approvals(c["approve_no"])["臺東縣政府"]["no"], "116001001")
+        with self.assertRaises(cr.RegistryError):
+            self._save(rows, letter="已回寄")
+        rows[1].update(status=cr.APPROVED, no="成鎮1150001", amount=20000)
+        self._save(rows, letter="已回寄")
+        c = self.reg.get(self.no)
+        self.assertEqual((c.status, cr.to_int(c["approve_amount"])), (cr.EXECUTING, 40000))
+
+    def test_one_agency_not_granted_still_proceeds(self):
+        rows = [{"agency": "臺東縣政府", "status": cr.APPROVED, "no": "1", "amount": 20000},
+                {"agency": "臺東縣成功鎮公所", "status": cr.NOT_GRANTED, "no": "", "amount": 0}]
+        self._save(rows, letter="已回寄")
+        self.assertEqual(self.reg.get(self.no).status, cr.EXECUTING)
+
+    def test_all_not_granted(self):
+        self.assertEqual(cr.overall_approve_status([cr.NOT_GRANTED, cr.NOT_GRANTED]), cr.NOT_GRANTED)
+
+
+class StaggeredApprovalTests(MultiAgencyReplyTests):
+    """各補捐單位先後核准：收到一份核准函就轉交分隊；全部有結果且轉交完，案件才交回分隊。"""
+
+    def _save2(self, rows):
+        vals = {"approve_status": cr.overall_approve_status([r["status"] for r in rows]),
+                "approve_no": cr.format_agency_approvals(rows),
+                "approve_amount": str(sum(r["amount"] for r in rows)),
+                "letter_back": cr.agencies_letter_back(rows)}
+        self.reg.update_stage(self.sec, self.no, "reply", vals)
+
+    def test_staggered(self):
+        rows = [{"agency": "臺東縣政府", "status": cr.APPROVED, "no": "116001001", "amount": 20000, "letter": True},
+                {"agency": "臺東縣成功鎮公所", "status": cr.SENT_TO_COUNTY, "no": "", "amount": 0, "letter": False}]
+        self._save2(rows)
+        c = self.reg.get(self.no)
+        self.assertEqual(c.status, cr.SENT_TO_COUNTY)
+        self.assertEqual(cr.pending_for(c), cr.ROLE_SECTION)
+        self.assertEqual(cr.agency_progress(c), (["臺東縣政府"], ["臺東縣成功鎮公所"]))
+        self.assertIn("尚待：臺東縣成功鎮公所", cr.next_step(c)[2])
+        with self.assertRaises(cr.RegistryError):
+            self.reg.submit_settlement(self.unit, self.no)
+        rows[1].update(status=cr.APPROVED, no="成鎮1", amount=20000)       # 已核准但核准函還沒轉交
+        self._save2(rows)
+        self.assertNotEqual(self.reg.get(self.no).status, cr.EXECUTING)
+        rows[1]["letter"] = True
+        self._save2(rows)
+        c = self.reg.get(self.no)
+        self.assertEqual((c.status, cr.pending_for(c)), (cr.EXECUTING, cr.ROLE_UNIT))
+        self.reg.submit_settlement(self.unit, self.no)
+
+    def test_letter_needs_approval_first(self):
+        rows = [{"agency": "臺東縣政府", "status": cr.APPROVE_REVIEWING, "no": "", "amount": 0, "letter": True},
+                {"agency": "臺東縣成功鎮公所", "status": "", "no": "", "amount": 0, "letter": False}]
+        with self.assertRaises(cr.RegistryError):
+            self._save2(rows)
+
+    def test_not_granted_agency_does_not_block(self):
+        rows = [{"agency": "臺東縣政府", "status": cr.APPROVED, "no": "1", "amount": 20000, "letter": True},
+                {"agency": "臺東縣成功鎮公所", "status": cr.NOT_GRANTED, "no": "", "amount": 0, "letter": False}]
+        self._save2(rows)
+        self.assertEqual(self.reg.get(self.no).status, cr.EXECUTING)
