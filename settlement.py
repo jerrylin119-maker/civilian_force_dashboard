@@ -13,7 +13,7 @@ from datetime import date
 
 import plan_generator as pg
 
-MODULE_REVISION = 7
+MODULE_REVISION = 8
 SNAPSHOT_LIMIT = 45000          # Google 試算表一格最多 5 萬字，留一點餘裕
 SELF_FUND = "自籌"
 GENERAL_AFFAIRS = "綜合企劃暨安全衛生科"
@@ -97,6 +97,13 @@ class Settlement:
     @property
     def self_fund_actual(self):
         return self.income_actual(SELF_FUND)
+
+    @property
+    def fiscal_year(self):
+        """年度（民國）：計畫名稱的「○○○年度」，沒有才用陳報日期的年份。收據、分攤表、收支清單的年份都用這個。"""
+        import re
+        m = re.search(r"(\d{3})年度", self.plan_name or "")
+        return int(m.group(1)) if m else self.report_date.year - 1911
 
     @property
     def approved_total(self):
@@ -463,7 +470,7 @@ def build_county_ledger_xlsx(s, fiscal_year=None):
     for r in (5, 6, 7):
         ws.merge_cells(f"B{r}:G{r}")
     put("A5", "會計年度:", border=False, align=left)
-    put("B5", fiscal_year or (s.report_date.year - 1911), border=False, align=left)
+    put("B5", fiscal_year or s.fiscal_year, border=False, align=left)
     put("A6", "補助編號:", border=False, align=left)
     put("B6", county_ref, border=False, align=left)
     put("A7", "計畫名稱:", border=False, align=left)
@@ -631,7 +638,8 @@ def build_receipts_xlsx(s):
         return None
     wb = load_workbook(RECEIPT_TEMPLATE, rich_text=True)   # 保留標題「自行收納款項統一收據」大字加底線
     base = wb.active
-    y, m, d = _roc(s.report_date)
+    _y, m, d = _roc(s.report_date)
+    y = s.fiscal_year                     # 年份用計畫年度（116 年度計畫印 116）
     used = set()
     for agency, amt, reason, remark in rows:
         ws = wb.copy_worksheet(base)
@@ -671,7 +679,71 @@ def build_receipts_xlsx(s):
     wb.remove(base)
     buf = io.BytesIO()
     wb.save(buf)
-    return buf.getvalue()
+    return _finalize_xlsx(buf.getvalue(), stamp_xml=_stamp_anchor())
+
+
+def _stamp_anchor():
+    path = os.path.join(TEMPLATE_DIR, "receipt_stamp_anchor.xml")
+    try:
+        with open(path, encoding="utf-8") as f:
+            return f.read()
+    except OSError:
+        return ""
+
+
+def _finalize_xlsx(data, stamp_xml=""):
+    """存檔後的修整，讓檔案和原始 Excel 範本一致：
+    1. 圖片佔位換成原始範本的機關戳記圖形群組（文字、間距、外框都和原檔相同）。
+    2. 文字改存成共用字串（和 Excel 自己存檔的方式相同），標題「自行收納款項統一收據」大字雙底線、
+       「（116）消收字」小字等字型變化，各種 Excel 版本與檢視器才都看得到。"""
+    import re
+    import zipfile
+    src = zipfile.ZipFile(io.BytesIO(data))
+    names = src.namelist()
+    files = {n: src.read(n) for n in names}
+    if stamp_xml:
+        for name in [n for n in names if re.match(r"xl/drawings/drawing\d+\.xml$", n)]:
+            if b"<pic>" in files[name] or b"<xdr:pic>" in files[name]:
+                files[name] = ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+                               '<xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" '
+                               'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" '
+                               'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
+                               f"{stamp_xml}</xdr:wsDr>").encode("utf-8")
+    sst_name = "xl/sharedStrings.xml"
+    items, index = [], {}
+
+    def to_shared(m):
+        body = m.group(3).replace("<t>", '<t xml:space="preserve">')
+        if body not in index:
+            index[body] = len(items)
+            items.append(body)
+        return f'<c r="{m.group(1)}"{m.group(2)} t="s"><v>{index[body]}</v></c>'
+
+    if sst_name not in files:
+        for name in [n for n in names if re.match(r"xl/worksheets/sheet\d+\.xml$", n)]:
+            x = files[name].decode("utf-8")
+            x = re.sub(r'<c r="([A-Z]+\d+)"((?:\s+s="\d+")?)\s+t="inlineStr"><is>(.*?)</is></c>', to_shared, x, flags=re.S)
+            files[name] = x.encode("utf-8")
+        if items:
+            total = sum(files[n].count(b't="s"') for n in names if re.match(r"xl/worksheets/sheet\d+\.xml$", n))
+            files[sst_name] = ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+                               '<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" '
+                               f'count="{total}" uniqueCount="{len(items)}">'
+                               + "".join(f"<si>{b}</si>" for b in items) + "</sst>").encode("utf-8")
+            names.append(sst_name)
+            ct = files["[Content_Types].xml"].decode("utf-8")
+            ct = ct.replace("</Types>", '<Override PartName="/xl/sharedStrings.xml" ContentType="application/'
+                                        'vnd.openxmlformats-officedocument.spreadsheetml.sharedStrings+xml"/></Types>')
+            files["[Content_Types].xml"] = ct.encode("utf-8")
+            rels = files["xl/_rels/workbook.xml.rels"].decode("utf-8")
+            rels = rels.replace("</Relationships>", '<Relationship Id="rIdSst1" Type="http://schemas.openxmlformats.org/'
+                                'officeDocument/2006/relationships/sharedStrings" Target="sharedStrings.xml"/></Relationships>')
+            files["xl/_rels/workbook.xml.rels"] = rels.encode("utf-8")
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+        for n in names:
+            z.writestr(n, files[n])
+    return out.getvalue()
 
 
 def _fit(ws, pages_tall):
@@ -704,7 +776,8 @@ def build_share_xlsx(s):
         return None
     wb = load_workbook(SHARE_TEMPLATE, rich_text=True)
     base = wb.active
-    y, m, d = _roc(s.report_date)
+    _y, m, d = _roc(s.report_date)
+    y = s.fiscal_year                     # 年份用計畫年度（116 年度計畫印 116）
     used = set()
     for n, it in enumerate(items, start=1):
         total = _num(it["actual"])

@@ -152,7 +152,7 @@ class TestReceiptsAndShare(unittest.TestCase):
         self.assertIn("建議補助", ws["S6"].value)
         self.assertEqual(wb["臺東市公所"]["K6"].value, 29600)
         self.assertEqual(wb["臺東市公所"]["B6"].value, "臺東縣\n臺東市公所")
-        self.assertEqual(len(ws._images), 1)                 # 機關戳記
+        # 機關戳記是原始範本的圖形群組，見 TestReceiptMatchesOriginal
 
     def test_no_share_table_without_split(self):
         self.assertIsNone(sm.build_share_xlsx(self.s))
@@ -281,3 +281,31 @@ class TestLedgerBorders(unittest.TestCase):
         self.assertEqual(b["C9"]["top"], "medium")
         self.assertEqual(b["F10"]["right"], "thin")          # 合併格子內也有線
         self.assertEqual(b[f"G{end}"]["bottom"], "medium")
+
+
+class TestReceiptMatchesOriginal(unittest.TestCase):
+    def _s(self):
+        import datetime
+        s = sm.settlement_from_ctx(dafeng(), today=datetime.date(2026, 12, 28))
+        s.plan_name = s.plan_name.replace("115年度", "116年度")
+        return s
+
+    def test_original_stamp_group_and_shared_strings(self):
+        import zipfile
+        z = zipfile.ZipFile(io.BytesIO(sm.build_receipts_xlsx(self._s())))
+        self.assertIn("Group 401", z.read("xl/drawings/drawing1.xml").decode())
+        self.assertIn("<a:t>盧</a:t>", z.read("xl/drawings/drawing1.xml").decode())   # 戳記文字照原檔
+        self.assertIn("xl/sharedStrings.xml", z.namelist())
+        self.assertNotIn("inlineStr", z.read("xl/worksheets/sheet1.xml").decode())
+
+    def test_year_follows_plan_year(self):
+        import openpyxl
+        from openpyxl.cell.rich_text import CellRichText
+        s = self._s()
+        self.assertEqual(s.fiscal_year, 116)
+        ws = openpyxl.load_workbook(io.BytesIO(sm.build_receipts_xlsx(s)), rich_text=True).worksheets[0]
+        self.assertIsInstance(ws["B2"].value, CellRichText)
+        self.assertIn("（116）消收字", str(ws["B2"].value))
+        self.assertEqual(ws["F3"].value, 116)
+        ledger = openpyxl.load_workbook(io.BytesIO(sm.build_county_ledger_xlsx(s))).active
+        self.assertEqual(ledger["B5"].value, 116)
