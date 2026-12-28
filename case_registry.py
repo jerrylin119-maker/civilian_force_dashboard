@@ -50,7 +50,7 @@ MANUAL_EXTRA_CHECKS = (
 # 改了案件登錄相關程式（本檔、case_accounts、case_pages、subsidy_sso、suggestions）就把這個數字加 1，
 # 並同步改 app.py 的 _CASE_MODULES_REVISION：Streamlit 重新部署後只重跑 app.py，
 # 已載入記憶體的這些模組可能還是舊版，數字對不上時 app.py 會強制重新載入。
-MODULE_REVISION = 20
+MODULE_REVISION = 21
 
 ROLE_UNIT = "unit"            # 分隊承辦人
 ROLE_BATTALION = "battalion"  # 大隊
@@ -781,8 +781,8 @@ def case_status(case):
     raw_approve = _clean(case["approve_status"])
     if raw_approve:
         approve = normalize_approve_status(raw_approve)
-        if approve == APPROVED and normalize_letter_back(case["letter_back"]) == LETTER_BACK_DONE:
-            return EXECUTING         # 核准函已回寄：交回分隊辦活動、購置
+        if approve != NOT_GRANTED and normalize_letter_back(case["letter_back"]) == LETTER_BACK_DONE:
+            return EXECUTING         # 核准函已回寄（有核准函就是已核准）：交回分隊辦活動、購置
         return approve
     fr = _clean(case["first_result"])
     if fr == SECOND_RETURNED:
@@ -1231,6 +1231,8 @@ class CaseRegistry:
                 have = _truthy(case[field_key])
             elif field_key == "approve_status":
                 have = normalize_approve_status(case[field_key])
+                if have != NOT_GRANTED and normalize_letter_back(case["letter_back"]) == LETTER_BACK_DONE:
+                    have = APPROVED          # 核准函已回寄，視同已核准
             else:
                 have = _clean(case[field_key])
             if have != need:
@@ -1253,6 +1255,12 @@ class CaseRegistry:
                 normalize_approve_status, "核准進度")
         if "letter_back" in clean:
             clean["letter_back"] = normalize_letter_back(clean["letter_back"])
+            if clean["letter_back"] == LETTER_BACK_DONE:
+                approve_now = clean.get("approve_status", normalize_approve_status(case["approve_status"]))
+                if approve_now == NOT_GRANTED:
+                    raise RegistryError("核准進度是「未獲補助」，不能選核准函「已回寄」")
+                if approve_now != APPROVED:
+                    clean["approve_status"] = APPROVED     # 核准函都回寄了，核准進度一併改成「補捐單位已核准」
         if stage == "first_review" and not clean.get("first_result") \
                 and _clean(case["first_result"]) == SECOND_RETURNED:
             clean["first_result"] = SECOND_RETURNED          # 大隊只改其他欄位時，保留「複審退回」

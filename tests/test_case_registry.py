@@ -974,3 +974,40 @@ class CaseStatsTests(unittest.TestCase):
         self.assertEqual(stage["已核准、分隊執行中"]["件數"], 1)
         old = cr.case_stats(cases, 115)
         self.assertEqual((old["total"]["已結案"], old["total"]["核銷金額"]), (1, 19800))
+
+
+class LetterBackImpliesApprovalTests(unittest.TestCase):
+    """實測 115-成-0008：核准進度還是「本局已函文」就選了核准函「已回寄」，案件沒交回分隊。"""
+
+    def setUp(self):
+        self.reg = cr.CaseRegistry(cr.MemoryStore(), today=date(2026, 12, 28))
+        self.unit = acct(cr.ROLE_UNIT, unit="泰源分隊")
+        self.bn = acct(cr.ROLE_BATTALION, "bn", display="邱")
+        self.sec = acct(cr.ROLE_SECTION, "搶救", battalion="", unit="災害搶救科")
+        self.no = self.reg.submit(self.unit, sample(unit="泰源分隊", section_dept="災害搶救科"))
+        self.reg.update_stage(self.bn, self.no, "first_review", _passed_review())
+        self.reg.update_stage(self.sec, self.no, "second_review", {"received": True, "apply_doc_no": "116000001"})
+
+    def test_saving_letter_back_sets_approved_and_returns_to_unit(self):
+        self.reg.update_stage(self.sec, self.no, "reply", {"approve_status": cr.SENT_TO_COUNTY,
+                                                          "approve_no": "116001001", "approve_amount": "20000",
+                                                          "letter_back": "已回寄"})
+        c = self.reg.get(self.no)
+        self.assertEqual(cr.normalize_approve_status(c["approve_status"]), cr.APPROVED)
+        self.assertEqual((c.status, cr.pending_for(c)), (cr.EXECUTING, cr.ROLE_UNIT))
+        self.reg.submit_settlement(self.unit, self.no, "訓練已辦理完竣")
+        self.assertEqual(self.reg.get(self.no).status, cr.SETTLE_WAITING)
+
+    def test_existing_sheet_rows_already_in_that_state(self):
+        row = self.reg.get(self.no).row_no
+        self.reg.store.write_cells(row, {cr.FIELDS["approve_status"][0]: cr.SENT_TO_COUNTY,
+                                         cr.FIELDS["letter_back"][0]: "已回寄"})
+        c = self.reg.get(self.no)
+        self.assertEqual((c.status, cr.pending_for(c)), (cr.EXECUTING, cr.ROLE_UNIT))
+        self.reg.submit_settlement(self.unit, self.no)
+        self.reg.update_stage(self.bn, self.no, "settle_first", {"settle_first_result": "通過"})
+        self.assertEqual(self.reg.get(self.no).status, "核銷複審中")
+
+    def test_not_granted_cannot_mark_letter_back(self):
+        with self.assertRaises(cr.RegistryError):
+            self.reg.update_stage(self.sec, self.no, "reply", {"approve_status": cr.NOT_GRANTED, "letter_back": "已回寄"})

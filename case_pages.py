@@ -40,7 +40,7 @@ STAGE_WIDGETS = {
     "reply": [("approve_status", "補助單位核准進度（函文給補捐單位後選「本局已函文」，案件進入補捐小組審核；核准後選「補捐單位已核准」，核准函回寄分隊後下方選「已回寄」，案件交回分隊執行）",
                "approve", None),
               ("approve_no", "核准案號（或公文文號）", "area", None),
-              ("approve_amount", "核准金額", "area", None), ("letter_back", "核准函是否回寄分隊（選「已回寄」，案件交回分隊執行計畫）", "letter", None)],
+              ("approve_amount", "核准金額", "area", None), ("letter_back", "核准函是否回寄分隊（選「已回寄」，案件交回分隊執行計畫；核准進度會一併改成「補捐單位已核准」）", "letter", None)],
     "settle_first": [("settle_first_result", "核銷初審結果", "select", [""] + cr.FIRST_REVIEW_RESULTS),
                      ("settle_first_by", "審核人員（留空會填您的名稱）", "text", None),
                      ("return_reason", "退回原因（選「退回分隊修正」時必填，會顯示給分隊）", "area", None)],
