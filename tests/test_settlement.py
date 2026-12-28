@@ -246,3 +246,38 @@ class TestAgencyOrder(unittest.TestCase):
         s.approvals = [{"agency": "臺東市公所", "amount": 1}, {"agency": "臺東縣議會", "amount": 1},
                        {"agency": "臺東縣政府", "amount": 1}]
         self.assertEqual(s.agencies, ["臺東縣政府", "臺東縣議會", "臺東市公所"])
+
+
+class TestLedgerBorders(unittest.TestCase):
+    """直接讀檔案裡每一格的框線（openpyxl 讀回時會重算合併格子的框線，不準）。"""
+
+    def _borders(self, data):
+        import re, zipfile
+        z = zipfile.ZipFile(io.BytesIO(data))
+        styles = z.read("xl/styles.xml").decode()
+        borders = re.findall(r"<border>.*?</border>|<border/>",
+                             re.search(r"<borders.*?</borders>", styles, re.S).group(0), re.S)
+        xfs = re.findall(r"<xf [^>]*>", re.search(r"<cellXfs.*?</cellXfs>", styles, re.S).group(0))
+        sheet = z.read("xl/worksheets/sheet1.xml").decode()
+        out = {}
+        for ref, sid in re.findall(r'<c r="([A-Z]+\d+)" s="(\d+)"', sheet):
+            bid = int(re.search(r'borderId="(\d+)"', xfs[int(sid)]).group(1))
+            out[ref] = {side: (re.search(rf'<{side} style="(\w+)"', borders[bid]) or [None, None])[1]
+                        for side in ("left", "right", "top", "bottom")}
+        return out
+
+    def test_every_table_cell_has_border_and_outer_frame_is_medium(self):
+        import datetime, openpyxl
+        s = sm.settlement_from_ctx(dafeng(), today=datetime.date(2026, 8, 18))
+        data = sm.build_county_ledger_xlsx(s)
+        ws = openpyxl.load_workbook(io.BytesIO(data)).active
+        end = max(r for r in range(1, ws.max_row + 1) if ws[f"A{r}"].value == "合計")
+        b = self._borders(data)
+        for r in range(9, end + 1):
+            for col in "ABCDEFG":
+                self.assertTrue(all(b[f"{col}{r}"].values()), f"{col}{r} {b.get(f'{col}{r}')}")
+        self.assertEqual(b["A12"]["left"], "medium")
+        self.assertEqual(b["G9"]["right"], "medium")
+        self.assertEqual(b["C9"]["top"], "medium")
+        self.assertEqual(b["F10"]["right"], "thin")          # 合併格子內也有線
+        self.assertEqual(b[f"G{end}"]["bottom"], "medium")

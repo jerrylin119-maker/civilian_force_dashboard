@@ -13,7 +13,7 @@ from datetime import date
 
 import plan_generator as pg
 
-MODULE_REVISION = 6
+MODULE_REVISION = 7
 SNAPSHOT_LIMIT = 45000          # Google 試算表一格最多 5 萬字，留一點餘裕
 SELF_FUND = "自籌"
 GENERAL_AFFAIRS = "綜合企劃暨安全衛生科"
@@ -535,6 +535,13 @@ def build_county_ledger_xlsx(s, fiscal_year=None):
     put(f"A{end + 1}", "經辦人員:", border=False, align=left)
     put(f"C{end + 1}", "會計單位:", border=False, align=left)
     put(f"E{end + 1}", "機關首長或其授權代簽人:", border=False, align=left)
+    # 框線比照縣府範本：表格內細線、外框與兩段表頭上緣、合計列下緣用中粗線；合併格子的每一格都畫，才不會缺線
+    medium = Side(style="medium")
+    for r in range(9, end + 1):
+        for ci, col in enumerate("ABCDEFG"):
+            ws[f"{col}{r}"].border = Border(
+                left=medium if ci == 0 else thin, right=medium if ci == 6 else thin,
+                top=medium if r in (9, h1) else thin, bottom=medium if r in (total_row, end) else thin)
     notes = ["填表說明:",
              "1.依規定同一案件受二個以上機關補(捐)助者，應列明各機關(單位)實際補(捐)助金額。",
              "2.本表全案收入預算金額(A)=全案支出預算金額(A)；全案收入實際金額(B)=全案支出實際金額(B)",
