@@ -470,7 +470,7 @@ class AppLoaderTests(unittest.TestCase):
                 source_label="議員建議補助款",
             )
             self.assertEqual(items[0]["subsidy"], 1000)
-            self.assertEqual(loaded.MODULE_REVISION, 21)
+            self.assertEqual(loaded.MODULE_REVISION, 22)
         finally:
             import importlib
             importlib.reload(live)
@@ -600,3 +600,31 @@ class SafetyChecklistStepTests(unittest.TestCase):
         import new_systems
         urls = [x.get("entry_url") for x in new_systems.NEW_SYSTEMS if x.get("key") == "training_safety"]
         self.assertEqual(urls, [pg.SAFETY_PLATFORM_URL])
+
+
+class GuideUnitsTests(unittest.TestCase):
+    def _ctx(self, sources):
+        d = pg.case_inputs("vehicle_fire", date(2026, 12, 23))
+        d["sources"] = sources
+        return pg.context_from_inputs(d, "training")
+
+    def test_councilor_only_keeps_county_and_council(self):
+        c = self._ctx([{"kind": "議員", "names": "王小明", "amount": 20000}])
+        self.assertEqual(pg.guide_units_text(c), "臺東縣政府、臺東縣議會")
+
+    def test_multiple_sources_listed_in_order(self):
+        c = self._ctx([{"kind": "代表", "names": "陳孟伸", "township": "臺東市公所", "amount": 5000},
+                       {"kind": "直接補助", "township": "池上鄉公所", "amount": 5000},
+                       {"kind": "議員", "names": "王小明", "amount": 20000}])
+        self.assertEqual(pg.guide_units(c), ["臺東縣政府", "臺東縣議會", "臺東市公所", "池上鄉公所"])
+
+    def test_township_only(self):
+        c = self._ctx([{"kind": "代表", "names": "陳孟伸", "township": "臺東市公所", "amount": 5000}])
+        self.assertEqual(pg.guide_units(c), ["臺東市公所"])
+
+    def test_docx_uses_guide_units(self):
+        import docx as _docx, io as _io
+        c = self._ctx([{"kind": "議員", "names": "王小明", "amount": 20000},
+                       {"kind": "代表", "names": "陳孟伸", "township": "臺東市公所", "amount": 5000}])
+        text = "\\n".join(p.text for p in _docx.Document(_io.BytesIO(pg.build_docx(c))).paragraphs)
+        self.assertIn("指導單位：臺東縣政府、臺東縣議會、臺東市公所。", text)

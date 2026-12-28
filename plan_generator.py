@@ -26,7 +26,7 @@ from subsidy_check import (
 
 # app.py 用這個數字判斷記憶體裡的模組是不是舊版。Streamlit Cloud 重新部署時
 # 常常只重跑 app.py，sys.modules 仍留著上一版 plan_generator。
-MODULE_REVISION = 21
+MODULE_REVISION = 22
 
 PLAN_TYPES = {
     "training": {
@@ -255,6 +255,25 @@ def source_payer(src):
     if src["kind"] == "direct":
         return agency_name(src)
     return "臺東縣政府"
+
+
+def guide_units(ctx):
+    """計畫書「指導單位」：經費來源的各機關都列入，依序為縣政府、縣議會、各鄉鎮市公所、其他機關。
+    議員建議款或縣府、議會補助時照歷年格式列「臺東縣政府、臺東縣議會」；有公所出錢再接著列該公所。"""
+    county_side = any(not is_township_source(src) for src in ctx.sources) or not ctx.sources
+    units = ["臺東縣政府", "臺東縣議會"] if county_side else []
+    for src in ctx.sources:
+        payer = source_payer(src)
+        if payer and payer not in units:
+            units.append(payer)
+
+    def rank(name):
+        return 0 if "縣政府" in name else 1 if "議會" in name else 2 if "公所" in name else 3
+    return sorted(units, key=lambda n: (rank(n), units.index(n)))
+
+
+def guide_units_text(ctx):
+    return "、".join(guide_units(ctx))
 
 
 def normalize_sources(sources, councilors="", subsidy=0):
@@ -1679,7 +1698,7 @@ def _activity_sections(ctx):
     """活動類（表揚／研習／文康）章節。依歷年案件格式；敘獎事項不入計畫書。"""
     pu = _end(ctx.purpose) if ctx.purpose.strip() else default_purpose(ctx)
     org = [
-        "一、指導單位：臺東縣政府、臺東縣議會。",
+        f"一、指導單位：{guide_units_text(ctx)}。",
         "二、主辦單位：臺東縣消防局。",
         f"三、承辦單位：{ctx.unit.strip()}。",
     ]
@@ -1709,7 +1728,7 @@ def _equipment_sections(ctx):
     bg = _end(ctx.background) if ctx.background.strip() else default_background(ctx)
     pu = _end(ctx.purpose) if ctx.purpose.strip() else default_purpose(ctx)
     org = [
-        "一、指導單位：臺東縣政府、臺東縣議會。",
+        f"一、指導單位：{guide_units_text(ctx)}。",
         "二、主辦單位：臺東縣消防局。",
         f"三、承辦單位：{ctx.unit.strip()}。",
     ]
@@ -1751,7 +1770,7 @@ def sections(ctx):
     ru = ctx.rules.strip() or default_rules(ctx)
 
     org = [
-        "一、指導單位：臺東縣政府、臺東縣議會。",
+        f"一、指導單位：{guide_units_text(ctx)}。",
         "二、主辦單位：臺東縣消防局。",
         f"三、承辦單位：{ctx.unit.strip()}。",
     ]
