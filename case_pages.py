@@ -937,7 +937,7 @@ def _settle_package(reg, acct, case):
                                mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
         b4, b5 = st.columns(2)
         if sm.has_township(s):
-            b4.download_button("🧾 5. 實際總收入支出明細表（公所，Word）", data=sm.build_township_statement_docx(s),
+            b4.download_button("🧾 5. 實際總收入支出明細表（公所，Word；依各公所格式為準，本表僅供參考）", data=sm.build_township_statement_docx(s),
                                file_name=f"{safe}實際總收入支出明細表.docx", use_container_width=True,
                                mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document")
         if sm.has_county(s):

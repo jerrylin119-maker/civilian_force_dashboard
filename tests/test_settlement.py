@@ -385,3 +385,11 @@ class TestSubmissionOrder(unittest.TestCase):
         s = sm.settlement_from_ctx(dafeng(), today=datetime.date(2026, 12, 28))
         s.approvals = [{"agency": "臺東縣政府", "date": "", "doc_no": "", "amount": 0, "ref": ""}]
         self.assertEqual(len(sm.sections(s)), 3)
+
+
+class TestTownshipNote(unittest.TestCase):
+    def test_note_at_end(self):
+        import datetime, docx as _docx
+        s = sm.settlement_from_ctx(dafeng(), today=datetime.date(2026, 12, 28))
+        paras = [p.text for p in _docx.Document(io.BytesIO(sm.build_township_statement_docx(s))).paragraphs if p.text]
+        self.assertEqual(paras[-1], "※依各公所格式為準，本表僅供參考。")

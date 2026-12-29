@@ -13,7 +13,7 @@ from datetime import date
 
 import plan_generator as pg
 
-MODULE_REVISION = 13
+MODULE_REVISION = 14
 SNAPSHOT_LIMIT = 45000          # Google 試算表一格最多 5 萬字，留一點餘裕
 SELF_FUND = "自籌"
 GENERAL_AFFAIRS = "綜合企劃暨安全衛生科"
@@ -451,6 +451,9 @@ def markdown(s):
 
 
 # ---------------------------------------------------------------- 5. 實際總收入支出明細表（公所）
+TOWNSHIP_NOTE = "※依各公所格式為準，本表僅供參考。"
+
+
 def build_township_statement_docx(s):
     """比照臺東市公所「實際總收入支出明細表」：左收入（各補助機關實際金額）、右支出（依核定概算項目順序）。"""
     from docx import Document
@@ -501,9 +504,10 @@ def build_township_statement_docx(s):
                  "※支出明細之項目名稱請依核定後經費概算明細項目依序填列。",
                  "※經費來源若由政府機關補助，填機關全銜；由受補助單位自付者填「自籌」。", "",
                  "承辦人：　　　　　　　　會計：　　　　　　　　負責人：",
-                 f"聯絡電話：{s.contact_phone}"):
+                 f"聯絡電話：{s.contact_phone}", "",
+                 TOWNSHIP_NOTE):
         p = doc.add_paragraph()
-        pg._set_font(p.add_run(text), 12)
+        pg._set_font(p.add_run(text), 12, bold=text == TOWNSHIP_NOTE)
     buf = io.BytesIO()
     doc.save(buf)
     return buf.getvalue()
