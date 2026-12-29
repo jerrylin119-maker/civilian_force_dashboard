@@ -862,8 +862,15 @@ def _settle_package(reg, acct, case):
         report_date = c1.date_input("陳報日期", value=_date.today(), key=f"{key}_date")
         doc_no = c2.text_input("陳報單字號", value=pg_doc_no(), key=f"{key}_no")
         phone = c3.text_input("聯絡電話（明細表用）", value=base.contact_phone, key=f"{key}_phone")
+        a1, a2 = st.columns(2)
+        apply_date = a1.date_input("申請時陳報單日期（自動帶入案件登錄日，可修改）", value=_submitted_on(case),
+                                   key=f"{key}_apply_date")
+        known_no = next((x.strip() for x in cr._clean(case["apply_doc_no"]).splitlines() if x.strip()), "")
+        apply_doc_no = a2.text_input("申請時陳報單字號", value=known_no or pg_doc_no(), key=f"{key}_apply_no",
+                                     help="系統自動帶入業務科複審時登記的「陳報單收文字號」，可修改；"
+                                          "例：消成字第1150000001號（漏了「第」「號」會自動補上）")
 
-        st.markdown("**① 核定公文**（依各補助機關核准函填寫；陳報單第一點會照這裡寫）")
+        st.markdown("**① 核定公文**（依各補助機關核准函填寫；收據、收支清單、明細表會用到）")
         ap = pd.DataFrame([{"補助機關": a["agency"], "核定日期": a["date"], "核定文號": a["doc_no"],
                             "核定金額": a["amount"], "案號": a["ref"]} for a in base.approvals])
         ap = st.data_editor(ap, key=f"{key}_ap", num_rows="dynamic", use_container_width=True, hide_index=True,
@@ -889,7 +896,7 @@ def _settle_package(reg, acct, case):
         s = sm.Settlement(plan_name=base.plan_name, plan_type=base.plan_type, org_title=base.org_title,
                           signoff=base.signoff, lead=base.lead, funders=base.funders, approvals=approvals,
                           items=items, report_date=report_date, doc_no=doc_no, contact_phone=phone,
-                          remarks=dict(base.remarks))
+                          remarks=dict(base.remarks), apply_date=apply_date, apply_doc_no=apply_doc_no)
         sm.allocate(s.items, [(a["agency"], a["amount"]) for a in approvals])
 
         st.markdown("**③ 各機關分攤**（收支清單要列明每個項目由哪個機關支付；預設依機關順序填滿，可改）")
@@ -959,6 +966,17 @@ def _settle_package(reg, acct, case):
 def _pg():
     import plan_generator
     return plan_generator
+
+
+def _submitted_on(case):
+    """案件登錄日期（申請陳報單日期的預設值）；讀不到就用今天。"""
+    import re as _re
+    from datetime import date as _date
+    m = _re.match(r"\s*(\d{4})[/-](\d{1,2})[/-](\d{1,2})", cr._clean(case["timestamp"]))
+    try:
+        return _date(int(m.group(1)), int(m.group(2)), int(m.group(3))) if m else _date.today()
+    except ValueError:
+        return _date.today()
 
 
 def pg_doc_no():

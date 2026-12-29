@@ -64,8 +64,9 @@ class SettlementTests(unittest.TestCase):
     def test_submission_text(self):
         text = sm.markdown(self.s)
         self.assertIn("有關本局辦理「大豐義消分隊115年度購置辦公室暨體能訓練相關設備計畫」核銷及成果資料，請察核。", text)
-        self.assertIn("依據臺東縣政府115年07月15日府民捐字第1150156691號函核定，補助經費新台幣100,000元整（案號：115100673號）", text)
-        self.assertIn("合計補助經費新台幣129,600元整", text)
+        self.assertIn("一、依據本分隊", text)
+        self.assertIn("陳報單奉核辦理。", text)
+        self.assertNotIn("函核定", text)          # 第一點改依據申請時的陳報單
         self.assertIn("採購業已辦理完畢，建請鈞長准予辦理補助款核銷事宜", text)
         self.assertIn("（三）收支清單乙份。", text)
         self.assertIn("（四）實際經費收支明細表乙份。", text)
@@ -352,8 +353,10 @@ class TestApprovalTextCleanup(unittest.TestCase):
     def test_submission_first_point(self):
         import datetime
         s = sm.settlement_from_ctx(dafeng(), today=datetime.date(2026, 12, 28))
-        s.approvals[0].update(date="115/12/28", doc_no="府民捐字第115000001", ref="縣府1150000001")
-        one = sm.sections(s)[0]
-        text = one if isinstance(one, str) else str(one)
-        self.assertIn("臺東縣政府115年12月28日府民捐字第115000001號函核定", text)
-        self.assertIn("（案號：縣府1150000001號）", text)
+        s.apply_date = datetime.date(2026, 12, 28)
+        s.apply_doc_no = "消成字1150000001"
+        text = sm.sections(s)[0][1]
+        self.assertEqual(text, "依據本分隊115年12月28日消成字第1150000001號陳報單奉核辦理。")
+        self.assertNotIn("函核定", text)
+        s.apply_date, s.apply_doc_no = "115/12/28", ""
+        self.assertEqual(sm.sections(s)[0][1], "依據本分隊115年12月28日" + pg.SUBMISSION_DOC_NO + "陳報單奉核辦理。")

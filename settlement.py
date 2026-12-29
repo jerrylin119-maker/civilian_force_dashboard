@@ -13,7 +13,7 @@ from datetime import date
 
 import plan_generator as pg
 
-MODULE_REVISION = 11
+MODULE_REVISION = 12
 SNAPSHOT_LIMIT = 45000          # Google 試算表一格最多 5 萬字，留一點餘裕
 SELF_FUND = "自籌"
 GENERAL_AFFAIRS = "綜合企劃暨安全衛生科"
@@ -78,6 +78,8 @@ class Settlement:
     doc_no: str = pg.SUBMISSION_DOC_NO
     contact_phone: str = ""
     remarks: dict = dataclasses.field(default_factory=dict)   # 機關 → 收據備註（例：楊議員秋珍建議補助）
+    apply_date: object = None      # 申請時陳報單的日期（核銷陳報單第一點「依據」）
+    apply_doc_no: str = ""         # 申請時陳報單的字號
 
     @property
     def agencies(self):
@@ -371,17 +373,20 @@ def case_ref_text(text):
     return t + "號" if t and t[-1].isdigit() else t
 
 
+def applicant_self(s):
+    """陳報單自稱：分隊申請寫「本分隊」，大隊申請寫「本大隊」。"""
+    title = s.org_title or ""
+    return "本分隊" if title.endswith("分隊") else "本大隊" if title.endswith("大隊") else "本局"
+
+
 def sections(s):
-    approvals = []
-    for a in s.approvals:
-        when = roc_date_text(a["date"]) or "　　年　　月　　日"
-        doc = doc_no_text(a["doc_no"]) or "　　字第　　　　號"
-        ref = f"（案號：{case_ref_text(a['ref'])}）" if a["ref"] else ""
-        approvals.append(f"{a['agency']}{when}{doc}函核定，補助經費{pg._yuan_zheng(a['amount'])}{ref}")
-    one = "依據" + "及".join(approvals)
-    if len(approvals) > 1:
-        one += f"，合計補助經費{pg._yuan_zheng(s.approved_total)}"
-    one += "。"
+    # 第一點依據申請時的陳報單：不論有沒有拿到補捐款，計畫奉核後都要辦理
+    if isinstance(s.apply_date, date):
+        when = f"{s.apply_date.year - 1911}年{s.apply_date.month:02d}月{s.apply_date.day:02d}日"
+    else:
+        when = roc_date_text(s.apply_date) or "　　年　　月　　日"
+    doc = doc_no_text(s.apply_doc_no) if s.apply_doc_no and "○" not in s.apply_doc_no else (s.apply_doc_no or pg.SUBMISSION_DOC_NO)
+    one = f"依據{applicant_self(s)}{when}{doc}陳報單奉核辦理。"
     subsidy = s.actual_total - s.self_fund_actual
     two = (f"本案總經費{pg._yuan_zheng(s.actual_total)}，其中由{s.funders}補助本局辦理「{s.plan_name}」"
            f"新台幣{pg.money(subsidy)}元")
