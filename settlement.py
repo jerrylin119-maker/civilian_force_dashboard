@@ -13,7 +13,7 @@ from datetime import date
 
 import plan_generator as pg
 
-MODULE_REVISION = 14
+MODULE_REVISION = 15
 SNAPSHOT_LIMIT = 45000          # Google 試算表一格最多 5 萬字，留一點餘裕
 SELF_FUND = "自籌"
 GENERAL_AFFAIRS = "綜合企劃暨安全衛生科"
@@ -844,6 +844,22 @@ def shared_items(s):
         if len(payers) >= 2:
             out.append(it)
     return out
+
+
+def share_print_text(s):
+    """支出機關分攤表要印幾份：每筆分攤支出「補助機關數＋1」份（各補助機關一份、本局一份）。"""
+    items = shared_items(s)
+    if not items:
+        return ""
+    copies = []
+    for it in items:
+        payers = [a for a in order_agencies(it["alloc"]) if a != SELF_FUND and _num(it["alloc"][a]) > 0]
+        copies.append((it["name"], payers + ["本局"]))
+    total = sum(len(c) for _, c in copies)
+    if len(copies) == 1:
+        return f"共印 {total} 份：" + "、".join(copies[0][1]) + "各 1 份"
+    detail = "；".join(f"{name}：" + "、".join(who) for name, who in copies)
+    return f"共印 {total} 份（{len(copies)} 筆分攤支出，每筆各機關及本局各 1 份）— {detail}"
 
 
 def build_share_xlsx(s):

@@ -953,7 +953,7 @@ def _settle_package(reg, acct, case):
                                file_name=f"{safe}自行收納款項統一收據.xlsx", use_container_width=True, mime=xlsx_mime)
         share = sm.build_share_xlsx(s)
         if share:
-            b7.download_button("⚖️ 支出機關分攤表（Excel）", data=share,
+            b7.download_button(f"⚖️ 支出機關分攤表（Excel，{sm.share_print_text(s)}）", data=share,
                                file_name=f"{safe}支出機關分攤表.xlsx", use_container_width=True, mime=xlsx_mime)
         st.caption("統一收據：每個補助機關一張（一張四聯，印在兩頁 A4），收入科目及代號固定為本局帳戶；"
                    "字號由行政科出納填寫。"

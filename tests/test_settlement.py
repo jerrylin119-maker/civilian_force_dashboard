@@ -393,3 +393,19 @@ class TestTownshipNote(unittest.TestCase):
         s = sm.settlement_from_ctx(dafeng(), today=datetime.date(2026, 12, 28))
         paras = [p.text for p in _docx.Document(io.BytesIO(sm.build_township_statement_docx(s))).paragraphs if p.text]
         self.assertEqual(paras[-1], "※依各公所格式為準，本表僅供參考。")
+
+
+class TestSharePrintText(unittest.TestCase):
+    def test_copies(self):
+        import datetime
+        s = sm.settlement_from_ctx(dafeng(), today=datetime.date(2026, 12, 28))
+        for it in s.items:
+            it["alloc"] = {"臺東縣政府": _num_or(it)}
+        s.items[0]["alloc"] = {"臺東市公所": 4600, "臺東縣政府": 20400}
+        self.assertEqual(sm.share_print_text(s), "共印 3 份：臺東縣政府、臺東市公所、本局各 1 份")
+        s.items[1]["alloc"] = {"臺東縣政府": 30000, "臺東市公所": 23800}
+        self.assertTrue(sm.share_print_text(s).startswith("共印 6 份（2 筆分攤支出"))
+
+
+def _num_or(it):
+    return sm._num(it["actual"])
