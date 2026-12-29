@@ -870,7 +870,7 @@ def _settle_package(reg, acct, case):
                                      help="系統自動帶入業務科複審時登記的「陳報單收文字號」，可修改；"
                                           "例：消成字第1150000001號（漏了「第」「號」會自動補上）")
 
-        st.markdown("**① 核定公文**（依各補助機關核准函填寫；收據、收支清單、明細表會用到）")
+        st.markdown("**① 核定公文**（依各補助機關核准函填寫；陳報單第二點、收據、收支清單、明細表會用到）")
         ap = pd.DataFrame([{"補助機關": a["agency"], "核定日期": a["date"], "核定文號": a["doc_no"],
                             "核定金額": a["amount"], "案號": a["ref"]} for a in base.approvals])
         ap = st.data_editor(ap, key=f"{key}_ap", num_rows="dynamic", use_container_width=True, hide_index=True,

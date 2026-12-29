@@ -13,7 +13,7 @@ from datetime import date
 
 import plan_generator as pg
 
-MODULE_REVISION = 12
+MODULE_REVISION = 13
 SNAPSHOT_LIMIT = 45000          # Google 試算表一格最多 5 萬字，留一點餘裕
 SELF_FUND = "自籌"
 GENERAL_AFFAIRS = "綜合企劃暨安全衛生科"
@@ -395,7 +395,32 @@ def sections(s):
     two += f"，{_done_text(s)}，建請鈞長准予辦理補助款核銷事宜。"
     three = "檢陳本案成果資料，謹請惠予開立本局自行收納款項收據及函文辦理請款事宜，相關成果資料如下："
     subs = [f"（{pg._CN_PLAIN[i]}）{t}" for i, t in enumerate(attachment_list(s))]
-    return [("一、", one, []), ("二、", two, []), ("三、", three, subs)]
+    paras = [one]
+    granted = approvals_text(s)
+    if granted:
+        paras.append(granted)          # 補捐單位核定情形放在依據之後
+    paras += [two, three]
+    nums = ["一、", "二、", "三、", "四、", "五、"]
+    return [(nums[i], t, subs if t is three else []) for i, t in enumerate(paras)]
+
+
+def approvals_text(s):
+    """補捐單位核定情形：本案經臺東縣政府115年12月28日府民捐字第115000001號函核定補助經費新台幣20,000元整
+    （案號：縣府1150000001號）及……，合計補助經費新台幣40,000元整。沒有填核定公文就不寫。"""
+    parts = []
+    for a in s.approvals:
+        if not a.get("agency") or not (a.get("doc_no") or a.get("date") or _num(a.get("amount"))):
+            continue
+        when = roc_date_text(a["date"]) or "　　年　　月　　日"
+        doc = doc_no_text(a["doc_no"]) or "　　字第　　　　號"
+        ref = f"（案號：{case_ref_text(a['ref'])}）" if a.get("ref") else ""
+        parts.append(f"{a['agency']}{when}{doc}函核定補助經費{pg._yuan_zheng(a['amount'])}{ref}")
+    if not parts:
+        return ""
+    text = "本案經" + "及".join(parts)
+    if len(parts) > 1:
+        text += f"，合計補助經費{pg._yuan_zheng(s.approved_total)}"
+    return text + "。"
 
 
 def meet_units(s):

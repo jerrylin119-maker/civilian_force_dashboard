@@ -66,7 +66,9 @@ class SettlementTests(unittest.TestCase):
         self.assertIn("有關本局辦理「大豐義消分隊115年度購置辦公室暨體能訓練相關設備計畫」核銷及成果資料，請察核。", text)
         self.assertIn("一、依據本分隊", text)
         self.assertIn("陳報單奉核辦理。", text)
-        self.assertNotIn("函核定", text)          # 第一點改依據申請時的陳報單
+        self.assertIn("二、本案經臺東縣政府115年07月15日府民捐字第1150156691號函核定補助經費新台幣100,000元整（案號：115100673號）", text)
+        self.assertIn("合計補助經費新台幣129,600元整", text)
+        self.assertIn("三、本案總經費", text)
         self.assertIn("採購業已辦理完畢，建請鈞長准予辦理補助款核銷事宜", text)
         self.assertIn("（三）收支清單乙份。", text)
         self.assertIn("（四）實際經費收支明細表乙份。", text)
@@ -360,3 +362,26 @@ class TestApprovalTextCleanup(unittest.TestCase):
         self.assertNotIn("函核定", text)
         s.apply_date, s.apply_doc_no = "115/12/28", ""
         self.assertEqual(sm.sections(s)[0][1], "依據本分隊115年12月28日" + pg.SUBMISSION_DOC_NO + "陳報單奉核辦理。")
+
+
+class TestSubmissionOrder(unittest.TestCase):
+    def test_basis_first_then_approvals(self):
+        import datetime
+        s = sm.settlement_from_ctx(dafeng(), today=datetime.date(2026, 12, 28))
+        s.apply_date, s.apply_doc_no = datetime.date(2026, 12, 28), "消民字第1150000001號"
+        s.approvals = [{"agency": "臺東縣政府", "date": "115/12/28", "doc_no": "府民捐字第115000001", "amount": 20000, "ref": "縣府1150000001"},
+                       {"agency": "臺東縣成功鎮公所", "date": "115.12.28", "doc_no": "成鎮民捐字第115000001號", "amount": 20000, "ref": ""}]
+        secs = sm.sections(s)
+        self.assertEqual([n for n, _, _ in secs], ["一、", "二、", "三、", "四、"])
+        self.assertEqual(secs[0][1], "依據本分隊115年12月28日消民字第1150000001號陳報單奉核辦理。")
+        self.assertEqual(secs[1][1], "本案經臺東縣政府115年12月28日府民捐字第115000001號函核定補助經費新台幣20,000元整"
+                                     "（案號：縣府1150000001號）及臺東縣成功鎮公所115年12月28日成鎮民捐字第115000001號"
+                                     "函核定補助經費新台幣20,000元整，合計補助經費新台幣40,000元整。")
+        self.assertTrue(secs[3][1].startswith("檢陳本案成果資料"))
+        self.assertTrue(secs[3][2])
+
+    def test_no_approvals_skips_point(self):
+        import datetime
+        s = sm.settlement_from_ctx(dafeng(), today=datetime.date(2026, 12, 28))
+        s.approvals = [{"agency": "臺東縣政府", "date": "", "doc_no": "", "amount": 0, "ref": ""}]
+        self.assertEqual(len(sm.sections(s)), 3)
