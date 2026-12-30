@@ -429,3 +429,40 @@ class TestTrainingSafetyAttachment(unittest.TestCase):
         ac = sm.attachment_list(sm.settlement_from_ctx(pg.case_context("honor", TODAY), today=datetime.date(2026, 12, 30)))
         self.assertEqual(tr[-1], "訓練安全計畫與檢核表（訓後檢討）乙份。")
         self.assertFalse(any("訓練安全計畫" in x for x in ac))
+
+
+class TestAdvanceForm(unittest.TestCase):
+    def _s(self):
+        import datetime
+        s = sm.settlement_from_ctx(dafeng(), today=datetime.date(2026, 12, 30))
+        s.unit_name = "○○救災義消分隊"
+        s.advances = [{"agency": "臺東縣政府", "reason": "車資", "amount": 80000, "method": "現金", "payee": "○○○"},
+                      {"agency": "臺東市公所", "reason": "住宿", "amount": 20000, "method": "信用卡", "payee": "○○○"},
+                      {"agency": "其他", "reason": "", "amount": 0, "method": "現金", "payee": ""}]
+        return s
+
+    def test_one_page_per_agency_with_amount(self):
+        import docx as _docx, zipfile
+        s = self._s()
+        data = sm.build_advance_docx(s)
+        names = zipfile.ZipFile(io.BytesIO(data)).namelist()
+        self.assertEqual(len(names), len(set(names)))
+        d = _docx.Document(io.BytesIO(data))
+        self.assertEqual(len(d.tables), 4)                       # 兩張表單，各有兩個表格
+        self.assertEqual(d.tables[0].cell(3, 1).text, "新台幣捌萬元整")
+        self.assertEqual(d.tables[2].cell(4, 1).text, "□現金　　　　　　■信用卡")
+        self.assertIn("由簡議員維國建議臺東縣政府補助", d.tables[0].cell(1, 1).text)
+        self.assertIn("代墊款申請表兩份。", sm.attachment_list(s))
+
+    def test_none_without_advances(self):
+        import datetime
+        s = sm.settlement_from_ctx(dafeng(), today=datetime.date(2026, 12, 30))
+        self.assertIsNone(sm.build_advance_docx(s))
+        self.assertFalse(any("代墊" in x for x in sm.attachment_list(s)))
+
+    def test_template_has_no_sample_data(self):
+        import zipfile
+        z = zipfile.ZipFile(sm.ADVANCE_TEMPLATE)
+        x = z.read("word/document.xml").decode("utf-8")
+        for word in ("南王", "胡順國", "議員", "捌萬", "墊付車資"):
+            self.assertNotIn(word, x)

@@ -13,7 +13,7 @@ from datetime import date
 
 import plan_generator as pg
 
-MODULE_REVISION = 16
+MODULE_REVISION = 17
 SNAPSHOT_LIMIT = 45000          # Google 試算表一格最多 5 萬字，留一點餘裕
 SELF_FUND = "自籌"
 GENERAL_AFFAIRS = "綜合企劃暨安全衛生科"
@@ -80,6 +80,8 @@ class Settlement:
     remarks: dict = dataclasses.field(default_factory=dict)   # 機關 → 收據備註（例：楊議員秋珍建議補助）
     apply_date: object = None      # 申請時陳報單的日期（核銷陳報單第一點「依據」）
     apply_doc_no: str = ""         # 申請時陳報單的字號
+    advances: list = dataclasses.field(default_factory=list)   # 代墊款：[{agency, reason, amount, method, payee}]
+    unit_name: str = ""            # 代墊款申請表的「單位」（例：泰源救災義消分隊）
 
     @property
     def agencies(self):
@@ -328,6 +330,9 @@ def attachment_list(s):
     n = len([a for a in s.agencies if s.income_actual(a)])
     out.append(f"自行收納款項統一收據{_cn_count(n)}份（每個補助機關各乙份）。" if n > 1 else "自行收納款項統一收據乙份。")
     out.append("憑證黏貼單、收據及存摺影本乙份。")
+    n_adv = len(advance_rows(s))
+    if n_adv:
+        out.append(f"代墊款申請表{_cn_count(n_adv)}份。" if n_adv > 1 else "代墊款申請表乙份。")
     out.append("成果照片。")
     if shared_items(s):
         out.append("支出機關分攤表乙份。")     # 支出科目分攤表是局內不同科目共同支應時才用，補捐核銷不附
@@ -903,3 +908,105 @@ def build_share_xlsx(s):
     buf = io.BytesIO()
     wb.save(buf)
     return buf.getvalue()
+
+
+
+# ---------------------------------------------------------------- 代墊款申請表
+# 非本局正職員工代墊經費（例：義消分隊聯名帳戶代墊飯店住宿費）時，核銷一併送件；每個補助機關一張。
+ADVANCE_TEMPLATE = os.path.join(TEMPLATE_DIR, "advance_form.docx")
+
+
+def advance_rows(s):
+    return [a for a in (s.advances or []) if _num(a.get("amount")) > 0 and a.get("agency")]
+
+
+def advance_source_text(s, agency):
+    """經費來源：泰源義消分隊115年度汽機車火警搶救訓練活動由許議員進榮建議臺東縣政府補助貳萬元整。"""
+    import re
+    plan = re.sub(r"計畫$", "", s.plan_name or "")
+    amount = next((_num(a["amount"]) for a in s.approvals if a["agency"] == agency), 0) or s.income_actual(agency)
+    people = ""
+    for line in (s.remarks.get(agency) or "").splitlines():
+        if line.endswith("建議補助"):
+            people = line[:-2]               # 「許議員進榮建議」
+    who = f"{people}{agency}" if people else agency
+    return f"{plan}由{who}補助{pg.to_cn_amount(amount)}元整" if amount else f"{plan}由{who}補助"
+
+
+def _fill_cell(cell, text):
+    """換掉儲存格文字，保留第一段第一個文字的字型；勾選符號（Wingdings）一併拿掉。"""
+    from docx.oxml.ns import qn
+    para = cell.paragraphs[0]
+    runs = [r for r in para.runs]
+    keep = next((r for r in runs if r._r.find(qn("w:sym")) is None), None)
+    for r in runs:
+        if r is not keep:
+            r._r.getparent().remove(r._r)
+    if keep is None:
+        keep = para.add_run()
+    keep.text = text
+
+
+def _fill_advance(a, s):
+    import docx as _docx
+    from docx.oxml.ns import qn
+    doc = _docx.Document(ADVANCE_TEMPLATE)
+    t = doc.tables[0]
+    y, m, d = _roc(s.report_date)
+    _fill_cell(t.cell(0, 1), s.unit_name or "")
+    _fill_cell(t.cell(0, 2), f"{y}年{m}月{d}日")
+    _fill_cell(t.cell(1, 1), advance_source_text(s, a["agency"]))
+    _fill_cell(t.cell(2, 1), str(a.get("reason") or ""))
+    _fill_cell(t.cell(3, 1), f"新台幣{pg.to_cn_amount(_num(a['amount']))}元整")
+    card = str(a.get("method") or "") == "信用卡"
+    _fill_cell(t.cell(4, 1), f"{'□' if card else '■'}現金　　　　　　{'■' if card else '□'}信用卡")
+    # 「本案所簽屬實」「請准予檢據核銷」原本是自動編號，多張合併時會接續成三、四，改成固定的一、二
+    marks = iter(("一、", "二、"))
+    for para in t.cell(5, 0).paragraphs:
+        pPr = para._p.pPr
+        num = pPr.find(qn("w:numPr")) if pPr is not None else None
+        if num is not None and para.runs:
+            pPr.remove(num)
+            para.runs[0].text = next(marks, "") + para.runs[0].text
+    for para in doc.paragraphs:
+        if para.text.startswith("受款人姓名"):
+            runs = para.runs
+            runs[0].text = f"受款人姓名：{a.get('payee') or ''}　　　　身分證字號　　　　　　　"
+            for r in runs[1:]:
+                r._r.getparent().remove(r._r)
+        elif "匯入受款人郵局帳戶" in para.text:
+            for r in list(para.runs):
+                if r._r.find(qn("w:sym")) is not None:      # 原檔預勾郵局帳戶，改成空白讓受款人自己勾
+                    r._r.getparent().remove(r._r)
+            first = para.runs[0]
+            first.text = "□" + first.text
+    buf = io.BytesIO()
+    doc.save(buf)
+    return buf.getvalue()
+
+
+def build_advance_docx(s):
+    """代墊款申請表（Word）：每個有代墊的補助機關一頁。"""
+    import re
+    import zipfile
+    rows = advance_rows(s)
+    if not rows:
+        return None
+    pages = [_fill_advance(a, s) for a in rows]
+    if len(pages) == 1:
+        return pages[0]
+    first = zipfile.ZipFile(io.BytesIO(pages[0]))
+    bodies = []
+    for data in pages:
+        x = zipfile.ZipFile(io.BytesIO(data)).read("word/document.xml").decode("utf-8")
+        body = re.search(r"<w:body>(.*)</w:body>", x, re.S).group(1)
+        bodies.append(re.sub(r"<w:sectPr\b.*?</w:sectPr>\s*$", "", body, flags=re.S))
+    base = first.read("word/document.xml").decode("utf-8")
+    sect = re.search(r"<w:sectPr\b.*?</w:sectPr>(?=\s*</w:body>)", base, re.S).group(0)
+    brk = '<w:p><w:r><w:br w:type="page"/></w:r></w:p>'
+    merged = re.sub(r"<w:body>.*</w:body>", lambda _m: "<w:body>" + brk.join(bodies) + sect + "</w:body>", base, flags=re.S)
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+        for n in first.namelist():
+            z.writestr(n, merged.encode("utf-8") if n == "word/document.xml" else first.read(n))
+    return out.getvalue()

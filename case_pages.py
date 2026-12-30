@@ -864,7 +864,7 @@ def _settle_package(reg, acct, case):
     import hashlib
     import settlement as sm
     from datetime import date as _date
-    with st.expander("📦 核銷資料產生（核銷陳報單、計畫書、概算表、收支清單、明細表、統一收據、分攤表）",
+    with st.expander("📦 核銷資料產生（核銷陳報單、計畫書、概算表、收支清單、明細表、統一收據、分攤表、代墊款申請表）",
                      expanded=case.status in (cr.EXECUTING, "核銷退回分隊修正")):
         try:
             detail = reg.submission_detail(case.case_no) or {}
@@ -935,6 +935,27 @@ def _settle_package(reg, acct, case):
         for i, r in zip(s.items, al.to_dict("records")):
             i["alloc"] = {c: sm._num(r.get(c)) for c in cols if sm._num(r.get(c))}
 
+        st.markdown("**④ 代墊款申請表**（非本局正職員工代墊經費時才需要，例：義消分隊聯名帳戶代墊飯店住宿費）")
+        if st.checkbox("本案有代墊款", key=f"{key}_has_adv"):
+            import re as _re
+            m = _re.match(r"^(.*?分隊)", s.plan_name or "")
+            s.unit_name = st.text_input("單位（代墊款申請表）", value=(m.group(1) if m else case["unit"]).replace("義消分隊", "救災義消分隊"),
+                                        key=f"{key}_adv_unit")
+            payee0 = f"臺東縣義勇消防總隊{case['battalion']}{case['unit']}"
+            adv = pd.DataFrame([{"補助機關": a, "代墊原因": "", "代墊金額": 0, "代墊方式": "現金", "受款人姓名": payee0}
+                                for a in s.agencies])
+            adv = st.data_editor(adv, key=f"{key}_adv_{hashlib.md5('|'.join(s.agencies).encode()).hexdigest()[:10]}",
+                                 use_container_width=True, hide_index=True,
+                                 column_config={"補助機關": st.column_config.TextColumn(disabled=True),
+                                                "代墊金額": st.column_config.NumberColumn(min_value=0, step=1, format="%d"),
+                                                "代墊方式": st.column_config.SelectboxColumn(options=["現金", "信用卡"]),
+                                                "受款人姓名": st.column_config.TextColumn(help="例：臺東縣義勇消防總隊臺東大隊○○分隊○○○")})
+            s.advances = [{"agency": r["補助機關"], "reason": str(r.get("代墊原因") or "").strip(),
+                           "amount": sm._num(r.get("代墊金額")), "method": r.get("代墊方式") or "現金",
+                           "payee": str(r.get("受款人姓名") or "").strip()} for r in adv.to_dict("records")]
+            st.caption("每個有代墊的補助機關各產出一張（代墊金額填 0 的機關不產出）；受款人姓名請補上代墊人姓名。")
+        st.session_state[f"settle_attach_{case.case_no}"] = sm.attachment_list(s)
+
         probs = sm.check(s)
         for w in sm.warnings(s):
             st.caption("⚠️ " + w)
@@ -973,6 +994,11 @@ def _settle_package(reg, acct, case):
         if receipts:
             b6.download_button(f"🧾 自行收納款項統一收據（{n_rcpt} 張，Excel）", data=receipts,
                                file_name=f"{safe}自行收納款項統一收據.xlsx", use_container_width=True, mime=xlsx_mime)
+        advance = sm.build_advance_docx(s)
+        if advance:
+            st.download_button(f"🧾 代墊款申請表（Word，{len(sm.advance_rows(s))} 份）", data=advance,
+                               file_name=f"{safe}代墊款申請表.docx", use_container_width=True,
+                               mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document")
         share = sm.build_share_xlsx(s)
         if share:
             b7.download_button(f"⚖️ 支出機關分攤表（Excel，{sm.share_print_text(s)}）", data=share,
