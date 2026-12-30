@@ -25,6 +25,7 @@ def visible_doc_links(task):
     if task["title"] == WELFARE_GUIDE_TASK_TITLE and doc_links:
         doc_links = "\n".join(ln for ln in doc_links.splitlines() if "待補" not in ln and "待补" not in ln)
     return doc_links
+import backup_status
 import case_pages
 import case_registry
 import subsidy_sso
@@ -206,32 +207,23 @@ if "selected_sidebar_owner" not in st.session_state:
 if "search_query" not in st.session_state:
     st.session_state["search_query"] = ""
 
-_AUTO_BACKUP_LOCK = threading.Lock()
+def get_backup_pat():
+    """備份用的 GitHub 金鑰：優先讀 Streamlit Secrets（重新部署也不會消失），沒有才用維護模式存的。"""
+    return backup_status.pat_from_secrets(st.secrets) or str(db.get_github_pat() or "").strip()
+
+
+def _push_backup(pat):
+    return db.push_full_backup_to_github(db.GITHUB_OWNER, db.GITHUB_REPO, pat)
 
 
 def auto_backup_async():
     """留言、簽到、回覆有異動時，在背景自動把全系統資料推到 GitHub 雲端備份。
 
-    Token 優先讀 Streamlit Secrets 的 github_pat（重新部署也不會消失），
-    沒有的話用維護模式存的 PAT；兩者都沒有就略過（不影響原本功能）。
+    結果記在 backup_status，維護模式的畫面上方會顯示成功或失敗。沒有金鑰就略過。
     """
-    try:
-        pat = st.secrets.get("github_pat")
-    except Exception:
-        pat = None
-    pat = str(pat or db.get_github_pat() or "").strip()
-    if not pat:
-        return
-
-    def _run():
-        with _AUTO_BACKUP_LOCK:   # 同時多筆異動時依序推送，避免互相覆蓋
-            try:
-                db.push_full_backup_to_github(db.GITHUB_OWNER, db.GITHUB_REPO, pat)
-            except Exception:
-                pass
-
-    threading.Thread(target=_run, daemon=True).start()
-
+    pat = get_backup_pat()
+    if pat:
+        threading.Thread(target=backup_status.run_backup, args=(_push_backup, pat), daemon=True).start()
 
 
 def get_valid_admin_passwords():
@@ -2239,6 +2231,9 @@ st.markdown(with_splash(header_html(
 # 顯示任何跨頁通知提示
 show_flash_message()
 
+# 雲端備份狀態（維護模式才顯示）：先留位置，等頁面最後的自動備份跑完再填入結果
+backup_banner_slot = st.empty()
+
 # 義消統一登入放在左側欄（見下方 with st.sidebar），主畫面維持原本內容。
 
 # 分類圖示對照
@@ -3279,19 +3274,19 @@ elif selected_tab == "⚙️ 科內線上維護 (Excel介面)":
         col_push, col_restore = st.columns([1, 1])
         with col_push:
             if st.button("☁️ 一鍵上傳至雲端備份", type="primary", use_container_width=True, key="cloud_push_btn"):
-                pat = github_pat_input.strip() or saved_pat
+                pat = github_pat_input.strip() or get_backup_pat()
                 if not pat:
                     st.error("請先輸入並儲存 GitHub PAT（上傳才需要）！")
                 else:
                     with st.spinner("正在打包並推送至 GitHub 雲端..."):
-                        ok, summary, err = db.push_full_backup_to_github(GITHUB_OWNER, GITHUB_REPO, pat)
+                        ok, summary, err = backup_status.run_backup(_push_backup, pat)
                     if ok:
                         # 清除快取，下次讀取最新資訊
                         st.session_state.pop("cloud_backup_info", None)
                         set_flash_message(f"🎉 雲端備份成功！已上傳：{summary}", icon="☁️")
                         st.rerun()
                     else:
-                        st.error(f"❌ 上傳失敗：{err}\n💡 請確認 PAT 正確且具有 repo 寫入權限。")
+                        st.error(f"❌ 上傳失敗：{backup_status.explain_error(err)}")
 
         with col_restore:
             restore_checked = st.checkbox(
@@ -3532,7 +3527,15 @@ if st.session_state.get("is_admin"):
             ensure_ascii=False, sort_keys=True, default=str)
         _h = hashlib.md5(_snap.encode("utf-8")).hexdigest()
         if "_admin_data_hash" in st.session_state and st.session_state["_admin_data_hash"] != _h:
-            auto_backup_async()
+            # 承辦人改的資料要當場知道有沒有備份成功，所以等備份跑完，不丟到背景
+            _pat = get_backup_pat()
+            if _pat:
+                with st.spinner("☁️ 正在備份到雲端..."):
+                    backup_status.run_backup(_push_backup, _pat)
+                st.session_state.pop("cloud_backup_info", None)   # 備份頁下次顯示新的備份時間
         st.session_state["_admin_data_hash"] = _h
-    except Exception:
-        pass
+    except Exception as e:
+        backup_status.record(False, e)
+    _banner = backup_status.banner(get_backup_pat())
+    if _banner:
+        getattr(backup_banner_slot, _banner[0])(_banner[1])

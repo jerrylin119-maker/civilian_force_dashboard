@@ -140,7 +140,7 @@ git pull
 | 名稱 | 用在哪裡 | 沒填會怎樣 |
 |---|---|---|
 | `admin_password` | 科內維護模式 | 維護模式關閉 |
-| `github_pat` | 留言等資料備份到 GitHub | 不備份，網站仍可用 |
+| `github_pat` | 交辦事項、留言、業務內容等資料備份到 GitHub。金鑰要用專案擁有者帳號建立，並給這個專案 Contents 的 Read and write 權限 | 不備份，網站重啟後，沒備份到的資料會消失。維護模式上方會顯示紅字提醒 |
 | `[case_registry]` 的 `backend`、`spreadsheet_id`、`worksheet` | 補捐助案件登錄 | 案件登錄整頁不出現 |
 | `[case_registry.service_account]` | 案件登錄用的服務帳戶。統一登入沒有另外填 `GOOGLE_SERVICE_ACCOUNT` 時，也用這組讀試算表 | 案件登錄整頁不出現。統一登入若也沒有另一組服務帳戶，帳號密碼與 Google 對照都無法使用 |
 | `[suggestions]` 的 `anthropic_api_key`（`model` 可不填） | 建議修正的文字整理 | 仍可送出原文，只是沒有整理 |
