@@ -883,6 +883,16 @@ def _settle_package(reg, acct, case):
         report_date = c1.date_input("陳報日期", value=_date.today(), key=f"{key}_date")
         doc_no = c2.text_input("陳報單字號", value=pg_doc_no(), key=f"{key}_no")
         phone = c3.text_input("聯絡電話（明細表用）", value=base.contact_phone, key=f"{key}_phone")
+        st.markdown(":red[**⚠️ 計畫名稱以補捐單位核准函為準**]：核准函上的名稱可能和申請時不同，"
+                    "除了「原申請計畫書與概算表」照申請時的名稱外，其餘核銷附件（陳報單、收支清單、明細表、收據、代墊款申請表）都用下面這個名稱。")
+        st.markdown(":red[**🚫 原計畫書與經費概算表不得修改**]：核銷時照申請時奉核的版本原樣檢附，計畫名稱、內容、金額都不能改；"
+                    "實際支出與原概算不同的地方，寫在收支清單或明細表。")
+        approved_name = st.text_input("核准函上的計畫名稱（「」內的文字）", value=base.plan_name, key=f"{key}_approved_name").strip() \
+            or base.plan_name
+        if approved_name != base.plan_name:
+            st.caption(f"申請時的名稱：{base.plan_name}")
+        mark = st.checkbox("核銷附件裡的計畫名稱用紅字標示（提醒逐份核對；正式送印前可在 Word／Excel 改回黑色）",
+                           value=True, key=f"{key}_mark_name")
         a1, a2 = st.columns(2)
         apply_date = a1.date_input("申請時陳報單日期（自動帶入案件登錄日，可修改）", value=_submitted_on(case),
                                    key=f"{key}_apply_date")
@@ -914,10 +924,10 @@ def _settle_package(reg, acct, case):
                                            "實際金額": st.column_config.NumberColumn(min_value=0, step=1, format="%d")})
         items = [{"name": str(r["項目名稱"] or ""), "budget": sm._num(r["預算金額"]), "actual": sm._num(r["實際金額"]),
                   "alloc": {}} for r in it.to_dict("records")]
-        s = sm.Settlement(plan_name=base.plan_name, plan_type=base.plan_type, org_title=base.org_title,
+        s = sm.Settlement(plan_name=approved_name, plan_type=base.plan_type, org_title=base.org_title,
                           signoff=base.signoff, lead=base.lead, funders=base.funders, approvals=approvals,
                           items=items, report_date=report_date, doc_no=doc_no, contact_phone=phone,
-                          remarks=dict(base.remarks), apply_date=apply_date, apply_doc_no=apply_doc_no)
+                          remarks=dict(base.remarks), apply_date=apply_date, apply_doc_no=apply_doc_no, mark_name=mark)
         st.session_state[f"settle_attach_{case.case_no}"] = sm.attachment_list(s)     # 送核銷時的附件檢查用
         sm.allocate(s.items, [(a["agency"], a["amount"]) for a in approvals])
 
@@ -972,10 +982,10 @@ def _settle_package(reg, acct, case):
                            file_name=f"{safe}核銷陳報單.docx", use_container_width=True,
                            mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document")
         if ctx is not None:
-            b2.download_button("📄 2. 計畫書（Word，與申請時相同）", data=_pg().build_docx(ctx), file_name=f"{safe}計畫書.docx",
+            b2.download_button("📄 2. 原計畫書（Word，與申請時相同，不得修改）", data=_pg().build_docx(ctx), file_name=f"{safe}計畫書.docx",
                                use_container_width=True,
                                mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document")
-            b3.download_button("📊 4. 經費概算表（Excel，與申請時相同）", data=_pg().build_xlsx(ctx),
+            b3.download_button("📊 4. 原經費概算表（Excel，與申請時相同，不得修改）", data=_pg().build_xlsx(ctx),
                                file_name=f"{safe}經費概算表.xlsx", use_container_width=True,
                                mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
         b4, b5 = st.columns(2)

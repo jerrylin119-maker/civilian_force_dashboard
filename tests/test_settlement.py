@@ -466,3 +466,47 @@ class TestAdvanceForm(unittest.TestCase):
         x = z.read("word/document.xml").decode("utf-8")
         for word in ("南王", "胡順國", "議員", "捌萬", "墊付車資"):
             self.assertNotIn(word, x)
+
+
+class TestApprovedNameInRed(unittest.TestCase):
+    def _s(self, mark=True):
+        import datetime
+        s = sm.settlement_from_ctx(dafeng(), today=datetime.date(2026, 12, 30))
+        s.plan_name = "核准函上的名稱計畫"
+        s.mark_name = mark
+        s.unit_name = "○○分隊"
+        s.advances = [{"agency": "臺東縣政府", "reason": "車資", "amount": 1000, "method": "現金", "payee": "○"}]
+        return s
+
+    def _red_runs(self, data):
+        import docx as _docx
+        d = _docx.Document(io.BytesIO(data))
+        out = []
+        for t in d.tables:
+            for row in t.rows:
+                for cell in row.cells:
+                    for p in cell.paragraphs:
+                        out += [r.text for r in p.runs if r.font.color is not None and r.font.color.rgb is not None
+                                and str(r.font.color.rgb) == "FF0000"]
+        return out
+
+    def test_submission_and_advance_red(self):
+        s = self._s()
+        self.assertIn("核准函上的名稱計畫", self._red_runs(sm.build_submission_docx(s, "116-台-0001")))
+        self.assertIn("核准函上的名稱", self._red_runs(sm.build_advance_docx(s)))
+        self.assertIn(":red[**核准函上的名稱計畫**]", sm.markdown(s))
+
+    def test_excel_red_and_plain_when_off(self):
+        import openpyxl
+        from openpyxl.cell.rich_text import CellRichText
+        s = self._s()
+        ws = openpyxl.load_workbook(io.BytesIO(sm.build_receipts_xlsx(s)), rich_text=True).worksheets[0]
+        self.assertIsInstance(ws["F6"].value, CellRichText)
+        red = [b for b in ws["F6"].value if hasattr(b, "font") and b.font.color is not None and b.font.color.rgb == "FFFF0000"]
+        self.assertEqual([b.text for b in red], ["核准函上的名稱計畫"])
+        led = openpyxl.load_workbook(io.BytesIO(sm.build_county_ledger_xlsx(s)), rich_text=True).active
+        self.assertIn("核准函上的名稱計畫", str(led["B7"].value))
+        plain = self._s(mark=False)
+        self.assertNotIn(pg.RED_ON, sm.markdown(plain))
+        self.assertEqual(sm.subject(plain), "有關本局辦理「核准函上的名稱計畫」核銷及成果資料，請察核。")
+        self.assertEqual(self._red_runs(sm.build_submission_docx(plain, "116-台-0001")), [])

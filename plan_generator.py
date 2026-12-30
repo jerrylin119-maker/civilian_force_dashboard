@@ -26,7 +26,7 @@ from subsidy_check import (
 
 # app.py 用這個數字判斷記憶體裡的模組是不是舊版。Streamlit Cloud 重新部署時
 # 常常只重跑 app.py，sys.modules 仍留著上一版 plan_generator。
-MODULE_REVISION = 23
+MODULE_REVISION = 24
 
 PLAN_TYPES = {
     "training": {
@@ -2751,6 +2751,23 @@ def _row_height(row, cm):
     row.height_rule = WD_ROW_HEIGHT_RULE.AT_LEAST
 
 
+RED_ON, RED_OFF = "\ue000", "\ue001"     # 紅字記號：中間的字寫成紅色（核銷附件提醒核對計畫名稱）
+
+
+def _red_pieces(text):
+    """「甲\ue000乙\ue001丙」→ [(甲, False), (乙, True), (丙, False)]。"""
+    out, rest = [], str(text)
+    while RED_ON in rest:
+        pre, rest = rest.split(RED_ON, 1)
+        mid, rest = rest.split(RED_OFF, 1) if RED_OFF in rest else (rest, "")
+        if pre:
+            out.append((pre, False))
+        out.append((mid, True))
+    if rest or not out:
+        out.append((rest, False))
+    return out
+
+
 def _cell_lines(cell, lines, size=14, bold=False, align=None, hanging_cm=0.0, exact_pt=22):
     """把文字一行一段寫進儲存格。hanging_cm 是凸排（「一、」後面的字對齊）。"""
     from docx.shared import Cm, Pt
@@ -2764,8 +2781,12 @@ def _cell_lines(cell, lines, size=14, bold=False, align=None, hanging_cm=0.0, ex
             text, indent = line
         else:
             text, indent = line, hanging_cm
-        run = para.add_run(text)
-        _set_font(run, size, bold)
+        for piece, red in _red_pieces(text):
+            run = para.add_run(piece)
+            _set_font(run, size, bold)
+            if red:
+                from docx.shared import RGBColor
+                run.font.color.rgb = RGBColor(0xFF, 0, 0)
         pf = para.paragraph_format
         if align is not None:
             para.alignment = align

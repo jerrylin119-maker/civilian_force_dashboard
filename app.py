@@ -59,7 +59,7 @@ if getattr(case_registry, "MODULE_REVISION", 0) != _CASE_MODULES_REVISION:
 
 # 與上面同一個原因：重新部署後 sys.modules 裡的 plan_generator 可能還是舊版，
 # normalize_items 沒有 subsidy 參數，計畫書產生器一載入就 TypeError。
-_PLAN_GENERATOR_REVISION = 23
+_PLAN_GENERATOR_REVISION = 24
 
 
 def load_plan_generator():

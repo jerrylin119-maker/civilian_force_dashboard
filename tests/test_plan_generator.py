@@ -470,7 +470,7 @@ class AppLoaderTests(unittest.TestCase):
                 source_label="議員建議補助款",
             )
             self.assertEqual(items[0]["subsidy"], 1000)
-            self.assertEqual(loaded.MODULE_REVISION, 23)
+            self.assertEqual(loaded.MODULE_REVISION, 24)
         finally:
             import importlib
             importlib.reload(live)

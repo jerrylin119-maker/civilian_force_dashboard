@@ -13,7 +13,7 @@ from datetime import date
 
 import plan_generator as pg
 
-MODULE_REVISION = 17
+MODULE_REVISION = 18
 SNAPSHOT_LIMIT = 45000          # Google 試算表一格最多 5 萬字，留一點餘裕
 SELF_FUND = "自籌"
 GENERAL_AFFAIRS = "綜合企劃暨安全衛生科"
@@ -64,6 +64,32 @@ def ctx_from_snapshot(text):
 
 
 # ---------------------------------------------------------------- 核銷資料
+RED_ON, RED_OFF = pg.RED_ON, pg.RED_OFF     # 紅字記號（核對計畫名稱用）
+
+
+def red_rich(text, font):
+    """Excel 儲存格文字：紅字記號中間的字變紅色；沒有記號就照原樣。"""
+    if RED_ON not in str(text):
+        return text
+    import copy
+    from openpyxl.cell.rich_text import CellRichText, TextBlock
+    from openpyxl.cell.text import InlineFont
+    base = InlineFont(rFont=font.name, sz=font.sz, b=font.b)
+    red = copy.copy(base)
+    red.color = "FFFF0000"
+    parts = []
+    rest = str(text)
+    while RED_ON in rest:
+        pre, rest = rest.split(RED_ON, 1)
+        mid, rest = rest.split(RED_OFF, 1) if RED_OFF in rest else (rest, "")
+        if pre:
+            parts.append(TextBlock(base, pre))
+        parts.append(TextBlock(red, mid))
+    if rest:
+        parts.append(TextBlock(base, rest))
+    return CellRichText(parts)
+
+
 @dataclasses.dataclass
 class Settlement:
     plan_name: str                 # 計畫名稱（「」內，與申請時相同）
@@ -81,6 +107,7 @@ class Settlement:
     apply_date: object = None      # 申請時陳報單的日期（核銷陳報單第一點「依據」）
     apply_doc_no: str = ""         # 申請時陳報單的字號
     advances: list = dataclasses.field(default_factory=list)   # 代墊款：[{agency, reason, amount, method, payee}]
+    mark_name: bool = False        # 計畫名稱用紅字標示（提醒依核准函名稱核對）
     unit_name: str = ""            # 代墊款申請表的「單位」（例：泰源救災義消分隊）
 
     @property
@@ -101,6 +128,11 @@ class Settlement:
     @property
     def self_fund_actual(self):
         return self.income_actual(SELF_FUND)
+
+    @property
+    def pn(self):
+        """附件裡的計畫名稱；mark_name 時前後加紅字記號，寫檔時轉成紅色字。"""
+        return f"{RED_ON}{self.plan_name}{RED_OFF}" if self.mark_name else self.plan_name
 
     @property
     def fiscal_year(self):
@@ -307,7 +339,7 @@ def _done_text(s):
 
 
 def subject(s):
-    return f"有關本局辦理「{s.plan_name}」核銷及成果資料，請察核。"
+    return f"有關本局辦理「{s.pn}」核銷及成果資料，請察核。"
 
 
 def has_county(s):
@@ -395,7 +427,7 @@ def sections(s):
     doc = doc_no_text(s.apply_doc_no) if s.apply_doc_no and "○" not in s.apply_doc_no else (s.apply_doc_no or pg.SUBMISSION_DOC_NO)
     one = f"依據{applicant_self(s)}{when}{doc}陳報單奉核辦理。"
     subsidy = s.actual_total - s.self_fund_actual
-    two = (f"本案總經費{pg._yuan_zheng(s.actual_total)}，其中由{s.funders}補助本局辦理「{s.plan_name}」"
+    two = (f"本案總經費{pg._yuan_zheng(s.actual_total)}，其中由{s.funders}補助本局辦理「{s.pn}」"
            f"新台幣{pg.money(subsidy)}元")
     if s.self_fund_actual:
         two += f"，餘新台幣{pg.money(s.self_fund_actual)}元自籌"
@@ -454,7 +486,7 @@ def markdown(s):
         lines.append(no + text)
         lines.extend(subs)
     lines += ["", "敬會　" + "　".join(meet_units(s)), "", "敬陳　局長"]
-    return "  \n".join(lines)
+    return "  \n".join(lines).replace(RED_ON, ":red[**").replace(RED_OFF, "**]")
 
 
 # ---------------------------------------------------------------- 5. 實際總收入支出明細表（公所）
@@ -561,7 +593,7 @@ def build_county_ledger_xlsx(s, fiscal_year=None):
     put("A6", "補助編號:", border=False, align=left)
     put("B6", county_ref, border=False, align=left)
     put("A7", "計畫名稱:", border=False, align=left)
-    put("B7", f"臺東縣消防局辦理「{s.plan_name}」", border=False, align=left)
+    put("B7", red_rich(f"臺東縣消防局辦理「{s.pn}」", Font(name=font, size=12)), border=False, align=left)
 
     # 全案收入
     ws.merge_cells("A9:A10")
@@ -649,7 +681,7 @@ def build_county_ledger_xlsx(s, fiscal_year=None):
     ws.sheet_properties.pageSetUpPr.fitToPage = True
     buf = io.BytesIO()
     wb.save(buf)
-    return buf.getvalue()
+    return _finalize_xlsx(buf.getvalue())
 
 
 # ---------------------------------------------------------------- 自行收納款項統一收據、支出機關分攤表
@@ -696,7 +728,7 @@ def receipt_rows(s):
         amt = s.income_actual(a)
         if amt <= 0:
             continue
-        reason = f"臺東縣消防局辦理「{s.plan_name}」"
+        reason = f"臺東縣消防局辦理「{s.pn}」"
         if ref.get(a):
             reason += f"（案號：{ref[a]}）"
         out.append((a, amt, reason, s.remarks.get(a) or f"{a}補助"))
@@ -744,7 +776,7 @@ def build_receipts_xlsx(s):
             ws[f"B{r}"] = _replace_rich(base[f"B{r}"].value, "（115）", f"（{y}）")
         ws["F3"], ws["I3"], ws["K3"] = y, m, d
         ws["B6"] = full_agency(agency, "\n")
-        ws["F6"] = reason
+        ws["F6"] = red_rich(reason, ws["F6"].font)
         ws["K6"] = amt
         ws["S6"] = remark or None
         if remark:                                        # 第一聯備註：多位議員時每人一行，字放得下
@@ -924,6 +956,8 @@ def advance_source_text(s, agency):
     """經費來源：泰源義消分隊115年度汽機車火警搶救訓練活動由許議員進榮建議臺東縣政府補助貳萬元整。"""
     import re
     plan = re.sub(r"計畫$", "", s.plan_name or "")
+    if s.mark_name:
+        plan = f"{RED_ON}{plan}{RED_OFF}"
     amount = next((_num(a["amount"]) for a in s.approvals if a["agency"] == agency), 0) or s.income_actual(agency)
     people = ""
     for line in (s.remarks.get(agency) or "").splitlines():
@@ -944,7 +978,21 @@ def _fill_cell(cell, text):
             r._r.getparent().remove(r._r)
     if keep is None:
         keep = para.add_run()
-    keep.text = text
+    pieces = pg._red_pieces(text)
+    keep.text = pieces[0][0]
+    import copy
+    from docx.shared import RGBColor
+    base_r = copy.deepcopy(keep._r)
+    if pieces[0][1]:
+        keep.font.color.rgb = RGBColor(0xFF, 0, 0)
+    for piece, red in pieces[1:]:
+        r = copy.deepcopy(base_r)
+        para._p.append(r)
+        from docx.text.run import Run
+        run = Run(r, para)
+        run.text = piece
+        if red:
+            run.font.color.rgb = RGBColor(0xFF, 0, 0)
 
 
 def _fill_advance(a, s):
