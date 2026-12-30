@@ -1130,3 +1130,70 @@ class SettleChecksTests(unittest.TestCase):
         reg.save_settle_checks(no, [("收支清單乙份。", True), ("成果照片。", True)])
         self.assertEqual(reg.submission_detail(no)["settle_checks"][1], ("成果照片。", True))
         self.assertEqual(cr.decode_settle_checks(cr.encode_settle_checks(rows)), rows)
+
+
+class SheetStoreCacheTests(unittest.TestCase):
+    """Google 每分鐘讀取上限：短時間內重複讀同一份資料要用快取，寫入後要重讀，讀取失敗時用上一份。"""
+
+    def _store(self):
+        class FakeWs:
+            def __init__(self):
+                self.reads = 0
+                self.fail = False
+                self.rows = [["h"] * 3, ["a", "b", "c"]]
+                self.col_count = 10
+
+            def col_values(self, n):
+                self.reads += 1
+                if self.fail:
+                    raise RuntimeError("429")
+                return [r[n - 1] for r in self.rows]
+
+            def get(self, rng):
+                self.reads += 1
+                if self.fail:
+                    raise RuntimeError("429")
+                return [list(r) for r in self.rows]
+
+            def get_all_values(self):
+                return self.get("")
+
+            def batch_update(self, data, **kw):
+                self.rows.append(["new", "x", "y"])
+
+            def append_rows(self, rows, **kw):
+                self.rows.extend(rows)
+
+        st_ = object.__new__(cr.SheetStore)
+        st_.ws = FakeWs()
+        st_._tabs = {"案件內容": st_.ws}
+        st_._missing, st_._log_ws = {}, None
+        st_._init_cache()
+        return st_
+
+    def test_main_sheet_cached_until_write(self):
+        s = self._store()
+        s.read_all(); s.read_all(); s.read_all()
+        self.assertEqual(s.ws.reads, 2)                    # 只讀一次（欄 C＋資料範圍＝2 個請求）
+        s.write_cells(5, {0: "x"})
+        self.assertEqual(len(s.read_all()), 3)             # 寫入後重新讀到新資料
+        self.assertEqual(s.ws.reads, 4)
+
+    def test_tab_cached_and_dropped_on_write(self):
+        s = self._store()
+        s.read_tab("案件內容"); s.read_tab("案件內容")
+        self.assertEqual(s.ws.reads, 1)
+        s.append_tab_rows("案件內容", ["h"], [["z", "z", "z"]])
+        self.assertEqual(s.read_tab("案件內容")[-1], ["z", "z", "z"])
+        self.assertEqual(s.ws.reads, 2)
+
+    def test_stale_copy_when_google_refuses(self):
+        s = self._store()
+        first = s.read_all()
+        s._drop("main")
+        s._cache["main"] = (0, first)                      # 快取過期
+        s.ws.fail = True
+        self.assertEqual(s.read_all(), first)              # 429 時先用上一份
+        s._drop("main")
+        with self.assertRaises(RuntimeError):
+            s.read_all()

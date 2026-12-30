@@ -50,7 +50,7 @@ MANUAL_EXTRA_CHECKS = (
 # 改了案件登錄相關程式（本檔、case_accounts、case_pages、subsidy_sso、suggestions）就把這個數字加 1，
 # 並同步改 app.py 的 _CASE_MODULES_REVISION：Streamlit 重新部署後只重跑 app.py，
 # 已載入記憶體的這些模組可能還是舊版，數字對不上時 app.py 會強制重新載入。
-MODULE_REVISION = 23
+MODULE_REVISION = 24
 
 ROLE_UNIT = "unit"            # 分隊承辦人
 ROLE_BATTALION = "battalion"  # 大隊
@@ -648,13 +648,53 @@ class SheetStore(BaseStore):
         self._log_ws = None
         self._tabs = {}          # 工作表名稱 → 工作表物件
         self._missing = {}       # 工作表名稱 → 最近一次確認不存在的時間
+        self._init_cache()
+
+    # ---- 讀取快取：Google 每人每分鐘最多 60 次讀取，同一份資料短時間內不重複讀。
+    # 這個物件所有使用者共用；本系統寫入時立刻清掉對應的快取，所以存檔後馬上看得到。
+    # 讀取失敗（例如 429 太頻繁）時，先用最近一次讀到的資料，不讓畫面整個停掉。
+    READ_TTL = {"main": 30, "log": 60}
+    TAB_TTL = 60
+
+    def _init_cache(self):
+        import threading
+        self._cache = {}
+        self._cache_lock = threading.Lock()
+
+    def _cached(self, key, ttl, fn):
+        import time
+        if not hasattr(self, "_cache"):
+            self._init_cache()
+        with self._cache_lock:
+            hit = self._cache.get(key)
+        if hit and time.time() - hit[0] < ttl:
+            return [list(r) for r in hit[1]]
+        try:
+            rows = fn()
+        except Exception:
+            if hit:
+                return [list(r) for r in hit[1]]      # 讀取失敗：先用上一份
+            raise
+        with self._cache_lock:
+            self._cache[key] = (time.time(), [list(r) for r in rows])
+        return [list(r) for r in rows]
+
+    def _drop(self, *keys):
+        if not hasattr(self, "_cache"):
+            self._init_cache()
+        with self._cache_lock:
+            for k in keys:
+                self._cache.pop(k, None)
 
     def read_all(self):
         # 表單預先放了到數萬列的勾選方塊，整張讀會很慢；只讀到「所屬大隊」欄（C）最後有字的那一列
-        last = max(len(_retry_sheet(self.ws.col_values, 3)), HEADER_ROWS)
-        return _retry_sheet(self.ws.get, f"A1:{_col_letter(N_COLS - 1)}{last}")
+        def fetch():
+            last = max(len(_retry_sheet(self.ws.col_values, 3)), HEADER_ROWS)
+            return _retry_sheet(self.ws.get, f"A1:{_col_letter(N_COLS - 1)}{last}")
+        return self._cached("main", self.READ_TTL["main"], fetch)
 
     def append_row(self, values):
+        self._drop("main")
         res = _retry_sheet(self.ws.append_row, values, value_input_option="USER_ENTERED",
                            insert_data_option="INSERT_ROWS", table_range="A1")
         rng = (res.get("updates") or {}).get("updatedRange", "")
@@ -672,7 +712,9 @@ class SheetStore(BaseStore):
         data = [{"range": rowcol_to_a1(r, idx + 1), "values": [[val]]}
                 for r, cells in rows.items() for idx, val in cells.items()]
         if data:
+            self._drop("main")
             _retry_sheet(self.ws.batch_update, data, value_input_option="USER_ENTERED")
+            self._drop("main")
 
     def _log(self):
         if self._log_ws is None:
@@ -682,13 +724,15 @@ class SheetStore(BaseStore):
 
     def append_log(self, values):
         _retry_sheet(self._log().append_row, values, value_input_option="RAW")
+        self._drop("log")
 
     def append_logs(self, rows):
         if rows:
             _retry_sheet(self._log().append_rows, [list(r) for r in rows], value_input_option="RAW")
+            self._drop("log")
 
     def read_log(self, limit=200):
-        rows = _retry_sheet(self._log().get_all_values)[1:][-limit:]
+        rows = self._cached("log", self.READ_TTL["log"], lambda: _retry_sheet(self._log().get_all_values))[1:][-limit:]
         return [dict(zip(LOG_HEADERS, r)) for r in rows]
 
     def _tab(self, name, headers=None):
@@ -713,12 +757,15 @@ class SheetStore(BaseStore):
 
     def read_tab(self, name):
         ws = self._tab(name)
-        return _retry_sheet(ws.get_all_values) if ws else []
+        if not ws:
+            return []
+        return self._cached(f"tab:{name}", self.TAB_TTL, lambda: _retry_sheet(ws.get_all_values))
 
     def append_tab_rows(self, name, headers, rows):
         ws = self._tab(name, headers)
         if rows:
             _retry_sheet(ws.append_rows, [list(r) for r in rows], value_input_option="RAW")
+            self._drop(f"tab:{name}")
 
     def update_tab_cells(self, name, row_no, cells):
         from gspread.utils import rowcol_to_a1
@@ -733,6 +780,7 @@ class SheetStore(BaseStore):
                              value_input_option="RAW")
         data = [{"range": rowcol_to_a1(row_no, idx + 1), "values": [[val]]} for idx, val in cells.items()]
         _retry_sheet(ws.batch_update, data, value_input_option="RAW")
+        self._drop(f"tab:{name}")
 
 
 def standard_header_row():
