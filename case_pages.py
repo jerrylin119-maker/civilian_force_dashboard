@@ -432,6 +432,8 @@ def _stage_form(reg, acct, case, stage, expanded):
             st.caption("您正在以民力訓練科權限修改。儲存後會記入異動紀錄，來源為「管理者覆核」。只改這個階段，不會自動清掉後面已填的欄位。")
         agencies = _case_agencies(reg, case) if stage == "reply" else []
         multi = len(agencies) >= 2
+        if stage in ("settle_first", "settle_second"):
+            _show_settle_checks(reg, case)
         with st.form(f"stage_{stage}_{case.case_no}"):
             vals = {}
             review_checked = None
@@ -500,6 +502,20 @@ def _stage_form(reg, acct, case, stage, expanded):
             invalidate_cases(reg)
             st.session_state["case_flash"] = "已儲存。" if diff else "沒有變更。"
             st.rerun()
+
+
+def _show_settle_checks(reg, case):
+    """核銷初審、複審：顯示分隊送核銷時的附件檢查結果。"""
+    try:
+        rows = (reg.submission_detail(case.case_no) or {}).get("settle_checks") or []
+    except Exception:
+        rows = []
+    if not rows:
+        st.caption("📎 分隊送核銷時沒有附件檢查紀錄（舊案件）。")
+        return
+    done = sum(1 for _, ok in rows if ok)
+    st.markdown(f"**📎 分隊核銷附件檢查（{done}/{len(rows)} 項已勾選）** 請對照紙本：")
+    st.markdown("\n".join(f"- {'☑' if ok else '☐'} {name}" for name, ok in rows))
 
 
 def _case_agencies(reg, case):
@@ -711,6 +727,11 @@ def _render_submission_summary(reg, acct, case):
         st.markdown("**大隊初審勾選**")
         for key in saved:
             st.markdown(f"- {labels.get(key, key)}")
+    settle = detail.get("settle_checks") or []
+    if settle:
+        st.markdown("**📎 分隊核銷附件檢查**（分隊送核銷時勾選）")
+        for name, ok in settle:
+            st.markdown(f"- {'☑' if ok else '☐'} {name}")
     history = [r for r in reg.visible_log(acct) if r.get("案件編號") == case.case_no]
     st.markdown("**異動紀錄**")
     if history:
@@ -897,6 +918,7 @@ def _settle_package(reg, acct, case):
                           signoff=base.signoff, lead=base.lead, funders=base.funders, approvals=approvals,
                           items=items, report_date=report_date, doc_no=doc_no, contact_phone=phone,
                           remarks=dict(base.remarks), apply_date=apply_date, apply_doc_no=apply_doc_no)
+        st.session_state[f"settle_attach_{case.case_no}"] = sm.attachment_list(s)     # 送核銷時的附件檢查用
         sm.allocate(s.items, [(a["agency"], a["amount"]) for a in approvals])
 
         st.markdown("**③ 各機關分攤**（收支清單要列明每個項目由哪個機關支付；預設依機關順序填滿，可改）")
@@ -1003,6 +1025,10 @@ def _return_to_battalion_form(reg, acct, case):
             st.rerun()
 
 
+SETTLE_ATTACH_FALLBACK = ("補捐單位核准公文乙份。", "本案計畫及經費概算表乙份。", "收支清單或實際經費收支明細表乙份。",
+                          "自行收納款項統一收據（每個補助機關各乙份）。", "憑證黏貼單、收據及存摺影本乙份。", "成果照片。")
+
+
 def _settle_submit_form(reg, acct, case):
     """核准函回寄後，案件交回分隊執行；辦完、核銷資料送大隊後按鈕通知大隊核銷初審。"""
     if case.status == cr.EXECUTING:
@@ -1012,11 +1038,18 @@ def _settle_submit_form(reg, acct, case):
         st.warning("核銷被大隊退回，請依退回原因修正核銷資料後再送一次。")
     st.markdown("##### ⑤ 執行計畫與送核銷")
     st.caption("活動辦理完竣（或設備購置完成）、核銷資料備齊送大隊後，按下方按鈕通知大隊做核銷初審。")
+    attach = st.session_state.get(f"settle_attach_{case.case_no}") or SETTLE_ATTACH_FALLBACK
     with st.form(f"settle_submit_{case.case_no}"):
+        st.markdown("**📎 附件檢查**（逐項確認紙本附件已備齊；勾選結果大隊核銷初審、業務科核銷複審都看得到）")
+        ticks = [(name, st.checkbox(name, key=f"settle_att_{case.case_no}_{i}")) for i, name in enumerate(attach)]
         note = st.text_input("說明（選填，例：活動已於 2 月 5 日辦理完竣，核銷資料已送大隊）")
         sure = st.checkbox("活動已辦理完竣（設備已購置），核銷資料已備齊送大隊")
         go = st.form_submit_button("📤 送大隊核銷初審", type="primary")
     if go:
+        missing = [name for name, ok in ticks if not ok]
+        if missing:
+            st.error("還有附件沒勾選：" + "、".join(m.rstrip("。") for m in missing) + "。請備齊後再送。")
+            return
         if not sure:
             st.error("請先勾選確認核銷資料已備齊。")
             return
@@ -1025,6 +1058,7 @@ def _settle_submit_form(reg, acct, case):
         except cr.RegistryError as exc:
             st.error(str(exc))
             return
+        reg.save_settle_checks(case.case_no, ticks)
         invalidate_cases(reg)
         st.session_state["case_flash"] = "已送大隊核銷初審。"
         st.rerun()

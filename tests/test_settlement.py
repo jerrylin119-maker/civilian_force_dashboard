@@ -409,3 +409,23 @@ class TestSharePrintText(unittest.TestCase):
 
 def _num_or(it):
     return sm._num(it["actual"])
+
+
+class TestAttachmentListByType(unittest.TestCase):
+    def test_activity_and_equipment_differ(self):
+        import datetime
+        eq = sm.settlement_from_ctx(dafeng(), today=datetime.date(2026, 12, 30))
+        act = sm.settlement_from_ctx(pg.case_context("vehicle_fire", TODAY), today=datetime.date(2026, 12, 30))
+        a_eq, a_act = sm.attachment_list(eq), sm.attachment_list(act)
+        self.assertTrue(any("設備增加單" in x for x in a_eq))
+        self.assertFalse(any("設備增加單" in x for x in a_act))
+        self.assertNotEqual(a_eq, a_act)
+
+
+class TestTrainingSafetyAttachment(unittest.TestCase):
+    def test_training_only(self):
+        import datetime
+        tr = sm.attachment_list(sm.settlement_from_ctx(pg.case_context("vehicle_fire", TODAY), today=datetime.date(2026, 12, 30)))
+        ac = sm.attachment_list(sm.settlement_from_ctx(pg.case_context("honor", TODAY), today=datetime.date(2026, 12, 30)))
+        self.assertEqual(tr[-1], "訓練安全計畫與檢核表（訓後檢討）乙份。")
+        self.assertFalse(any("訓練安全計畫" in x for x in ac))

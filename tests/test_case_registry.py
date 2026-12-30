@@ -1118,3 +1118,15 @@ class StaggeredApprovalTests(MultiAgencyReplyTests):
                 {"agency": "臺東縣成功鎮公所", "status": cr.NOT_GRANTED, "no": "", "amount": 0, "letter": False}]
         self._save2(rows)
         self.assertEqual(self.reg.get(self.no).status, cr.EXECUTING)
+
+
+class SettleChecksTests(unittest.TestCase):
+    def test_round_trip_and_visible_in_detail(self):
+        reg = cr.CaseRegistry(cr.MemoryStore(), today=date(2026, 12, 30))
+        no = reg.submit(acct(cr.ROLE_UNIT), sample())
+        rows = [("收支清單乙份。", True), ("成果照片。", False)]
+        reg.save_settle_checks(no, rows)
+        self.assertEqual(reg.submission_detail(no)["settle_checks"], rows)
+        reg.save_settle_checks(no, [("收支清單乙份。", True), ("成果照片。", True)])
+        self.assertEqual(reg.submission_detail(no)["settle_checks"][1], ("成果照片。", True))
+        self.assertEqual(cr.decode_settle_checks(cr.encode_settle_checks(rows)), rows)

@@ -26,7 +26,7 @@ LOG_SHEET_NAME = "異動紀錄"
 LOG_HEADERS = ["時間", "案件編號", "帳號", "角色", "階段", "異動內容", "來源"]
 # 項目明細、附件、聯絡人備註不放進案件主表（欄位要跟表單回應一致）。另開這張小表。
 DETAIL_SHEET_NAME = "案件內容"
-DETAIL_HEADERS = ["案件編號", "聯絡人", "項目明細", "附件", "備註", "更新時間", "人數", "初審勾選", "計畫內容"]
+DETAIL_HEADERS = ["案件編號", "聯絡人", "項目明細", "附件", "備註", "更新時間", "人數", "初審勾選", "計畫內容", "核銷附件勾選"]
 
 # 大隊②初審必勾。手動登錄再加產生器才會擋的項目。
 REVIEW_CHECKS = (
@@ -50,7 +50,7 @@ MANUAL_EXTRA_CHECKS = (
 # 改了案件登錄相關程式（本檔、case_accounts、case_pages、subsidy_sso、suggestions）就把這個數字加 1，
 # 並同步改 app.py 的 _CASE_MODULES_REVISION：Streamlit 重新部署後只重跑 app.py，
 # 已載入記憶體的這些模組可能還是舊版，數字對不上時 app.py 會強制重新載入。
-MODULE_REVISION = 22
+MODULE_REVISION = 23
 
 ROLE_UNIT = "unit"            # 分隊承辦人
 ROLE_BATTALION = "battalion"  # 大隊
@@ -723,6 +723,14 @@ class SheetStore(BaseStore):
     def update_tab_cells(self, name, row_no, cells):
         from gspread.utils import rowcol_to_a1
         ws = self._tab(name)
+        need = max(cells) + 1 if cells else 0
+        if need > getattr(ws, "col_count", need):
+            _retry_sheet(ws.add_cols, need - ws.col_count)          # 新欄位（例：核銷附件勾選）自動加欄
+            if name == DETAIL_SHEET_NAME:
+                cells = dict(cells)
+                heads = {idx: DETAIL_HEADERS[idx] for idx in cells if idx < len(DETAIL_HEADERS)}
+                _retry_sheet(ws.batch_update, [{"range": rowcol_to_a1(1, i + 1), "values": [[h]]} for i, h in heads.items()],
+                             value_input_option="RAW")
         data = [{"range": rowcol_to_a1(row_no, idx + 1), "values": [[val]]} for idx, val in cells.items()]
         _retry_sheet(ws.batch_update, data, value_input_option="RAW")
 
@@ -1167,6 +1175,7 @@ class CaseRegistry:
                 "headcount": _clean(pad[6]) if len(pad) > 6 else "",
                 "review_checks": [x for x in _clean(pad[7]).splitlines() if x.strip()] if len(pad) > 7 else [],
                 "snapshot": pad[8] if len(pad) > 8 else "",
+                "settle_checks": decode_settle_checks(pad[9]) if len(pad) > 9 else [],
             }
         return None
 
@@ -1177,6 +1186,21 @@ class CaseRegistry:
             if row.get("階段") == STAGE_LABELS["submit"] and "計畫產生器" in (row.get("來源") or ""):
                 return True
         return False
+
+    def save_settle_checks(self, case_no, rows):
+        """分隊送核銷時的附件自我檢查：[(項目, 是否勾選)] 存在「案件內容」的「核銷附件勾選」欄。"""
+        text = encode_settle_checks(rows)
+        try:
+            all_rows = self.store.read_tab(DETAIL_SHEET_NAME)
+            for i, existing in enumerate(all_rows[1:], start=2):
+                if existing and _clean(existing[0]) == case_no:
+                    self.store.update_tab_cells(DETAIL_SHEET_NAME, i, {5: now_text(), 9: text})
+                    return
+            blank = [""] * len(DETAIL_HEADERS)
+            blank[0], blank[5], blank[9] = case_no, now_text(), text
+            self.store.append_tab_rows(DETAIL_SHEET_NAME, DETAIL_HEADERS, [blank])
+        except Exception:
+            self.detail_failed = True
 
     def save_review_checks(self, case_no, checked):
         text = "\n".join(_clean(x) for x in (checked or []) if _clean(x))
@@ -1780,3 +1804,21 @@ def overall_approve_status(statuses):
         return NOT_GRANTED
     rank = {s: i for i, s in enumerate(_APPROVE_ORDER)}
     return min(live, key=lambda s: rank.get(s, 0))
+
+
+
+# ---------------------------------------------------------------- 核銷附件自我檢查
+def encode_settle_checks(rows):
+    """[(項目, 勾選)] → 「☑ 收支清單乙份。」一行一項。"""
+    return "\n".join(f"{'☑' if ok else '☐'} {_clean(name)}" for name, ok in rows if _clean(name))
+
+
+def decode_settle_checks(text):
+    out = []
+    for line in _clean(text).splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        ok = line.startswith("☑")
+        out.append((line[1:].strip() if line[:1] in "☑☐" else line, ok))
+    return out
